@@ -191,8 +191,8 @@ Area (bubbles) or point colour, not both.
   inflates the largest mark quadratically and is a misrepresentation, not a
   style choice.
 - Set an explicit size range and keep it identical across panels that will be
-  compared. A bubble legend with two or three reference sizes belongs in the
-  standalone legend file.
+  compared. Include a compact bubble-size legend with two or three reference sizes
+  inside the panel's whitespace or the figure's shared legend slot.
 - **Draw large marks first** so small ones land on top. Otherwise the panel
   quietly loses its smallest class — usually the interesting one.
 - Above a few hundred marks, bubbles stop being readable as area. Use uniform
@@ -242,9 +242,11 @@ partition itself** — same classifier, same colours, dividing lines drawn, axes
 blank, each class labelled inside its own region — teaches the entire scheme at
 a glance, including the *geometry*, which a swatch list cannot express at all.
 
-Generate it by calling the same `classify` function (`partition_legend`), so it
-cannot drift from the analysis when a threshold moves. Export it as its own
-file and place it during assembly, in whatever whitespace the layout leaves.
+Generate it by calling the same `classify` function (`partition_legend(part,
+ax=ax_leg)`), so it cannot drift from the analysis when a threshold moves. Render
+it directly into a dedicated `GridSpec` slot or corner inset of the composite figure
+(using a schematic `0..1` square when the real threshold sits near an edge so every
+class label fits cleanly).
 
 ## 10. What the caption must contain
 

@@ -14,15 +14,16 @@ afterwards.
 
 Usage
 -----
-    from nature_style import panel, apply_style, clean_axes, save_all
+    from nature_style import new_figure, clean_axes, label_panels, save_all
     from nature_panels import violin_box, forest, stacked_bars, fit_line
 
-    p = panel(placed_mm=60, aspect=0.8)
-    apply_style(p)
-    fig, ax = plt.subplots(figsize=p.figsize)
-    violin_box(ax, [group_a, group_b, group_c], spec=p)
-    clean_axes(ax)
-    save_all("fig3_a_distribution", fig)
+    fig, spec = new_figure("double", height_mm=80)
+    ax1, ax2 = fig.subplots(1, 2)
+    violin_box(ax1, [group_a, group_b, group_c], show_n=True)
+    fit_line(ax2, x, y)
+    clean_axes(ax1); clean_axes(ax2)
+    label_panels(fig, [ax1, ax2])
+    save_all("fig3", fig, spec=spec)
 
 Design rules encoded here
 -------------------------
@@ -36,11 +37,8 @@ Design rules encoded here
 * **Order is a decision, not a default.** Anything that draws categories takes
   an explicit order and keeps it across panels, because a grid whose rows are
   each sorted independently cannot be read across.
-* **Data-derived annotations belong in the script; everything else does not.**
-  `stat_box` exists because R^2 and n move when the data moves. Callouts,
-  arrows and prose do not, and are added at assembly (SKILL.md Step 4).
-* Geometry scales with `spec` exactly as in the other modules, so a panel
-  shrunk at assembly keeps its intended weight.
+* **All line weights and marker sizes are 1:1 printed units**, matching
+  `nature_style.new_figure()` on an 88 mm or 180 mm canvas.
 
 Depends on numpy and matplotlib only. scipy is used when present (kernel
 density, exact p-values) and cleanly skipped when it is not.
@@ -63,11 +61,6 @@ __all__ = [
     "violin_box", "forest", "stacked_bars", "grouped_bars", "fit_line",
     "density_field", "runs", "state_bands", "matrix_panel",
 ]
-
-
-def _scale_of(spec) -> float:
-    """Draw scale carried by a Panel, or 1.0 when drawing unscaled."""
-    return getattr(spec, "draw_scale", 1.0) if spec is not None else 1.0
 
 
 def _finite(a):
@@ -173,21 +166,20 @@ def headroom(ax, values=None, frac: float = 0.12, axis: str = "y",
     return ax
 
 
-def stat_box(ax, spec=None, loc: str = "upper left", color: str = None,
+def stat_box(ax, loc: str = "upper left", color: str = None,
              fontsize: float = None, **stats):
     """Annotate the data-derived statistics a reader would otherwise ask for.
 
         stat_box(ax, r2=0.62, p=2e-5, n=418)      -> R^2 = 0.62 / P < 0.001 / n = 418
 
-    These are legitimate in-script text (SKILL.md Step 4) precisely because
-    they are functions of the data: re-run the analysis and they must move.
-    Prose, callouts and arrows are not, and belong at assembly.
+    Computed directly from the plotted data so numbers never drift when the
+    script is re-run. Keep prose explanations out of the plot area (SKILL.md
+    Step 4).
 
     P values are formatted with the `P < 0.001` floor rather than printed to
     six decimals, because below that threshold the digits are noise. Pass any
     other keyword to add a line: `stat_box(ax, n=90, slope=1.4)`.
     """
-    s = _scale_of(spec)
     lines = []
     if "r2" in stats:
         lines.append(rf"$R^2 = {stats.pop('r2'):.2f}$")
@@ -273,7 +265,7 @@ def tidy_grid(axes, n_cols: int, xlabel: str = None, ylabel: str = None,
 # --------------------------------------------------------------------------
 
 
-def violin_box(ax, data, positions=None, colors=None, spec=None, labels=None,
+def violin_box(ax, data, positions=None, colors=None, labels=None,
                widths: float = 0.85, box_width: float = 0.18,
                whisker: float = 1.5, show_n: bool = False,
                edge: str = "black", alpha: float = 0.85):
@@ -303,7 +295,6 @@ def violin_box(ax, data, positions=None, colors=None, spec=None, labels=None,
     matplotlib spaces them on the same rules as the categories; annotations
     placed by hand under each violin collide as soon as the panel is narrow.
     """
-    s = _scale_of(spec)
     groups = [_finite(d) for d in data]
     if positions is None:
         positions = np.arange(1, len(groups) + 1)
@@ -319,7 +310,7 @@ def violin_box(ax, data, positions=None, colors=None, spec=None, labels=None,
             if colors is not None:
                 body.set_facecolor(colors[k % len(colors)])
             body.set_edgecolor(edge)
-            body.set_linewidth(0.8 * s)
+            body.set_linewidth(0.8)
             body.set_alpha(alpha)
 
     summaries = []
@@ -334,12 +325,12 @@ def violin_box(ax, data, positions=None, colors=None, spec=None, labels=None,
         hi = min(g.max(), q3 + whisker * iqr)
         pos = positions[i]
 
-        ax.vlines(pos, lo, hi, color=edge, lw=0.8 * s, zorder=2)
+        ax.vlines(pos, lo, hi, color=edge, lw=0.8, zorder=2)
         ax.add_patch(mpl.patches.Rectangle(
             (pos - box_width / 2, q1), box_width, q3 - q1,
-            facecolor="white", edgecolor=edge, linewidth=0.8 * s, zorder=3))
+            facecolor="white", edgecolor=edge, linewidth=0.8, zorder=3))
         ax.hlines(med, pos - box_width / 2, pos + box_width / 2,
-                  color=edge, lw=1.2 * s, zorder=4)
+                  color=edge, lw=1.2, zorder=4)
         summaries.append(dict(n=int(g.size), median=float(med), q1=float(q1),
                               q3=float(q3), lo=float(lo), hi=float(hi)))
 
@@ -370,10 +361,10 @@ def violin_box(ax, data, positions=None, colors=None, spec=None, labels=None,
 # --------------------------------------------------------------------------
 
 
-def forest(ax, labels, estimate, lo, hi, spec=None, order=None,
+def forest(ax, labels, estimate, lo, hi, order=None,
            reference: float = 0.0, kind: str = "point",
            color_excl: str = "#982B2D", color_incl: str = "#0B75B3",
-           hatch=None, height: float = 0.62, capsize: float = None,
+           hatch=None, height: float = 0.62, capsize: float = 2.0,
            sort: bool = False):
     """Coefficient / effect-size panel: estimates with intervals, against a line.
 
@@ -399,7 +390,6 @@ def forest(ax, labels, estimate, lo, hi, spec=None, order=None,
     size cannot be read across, which is the only reason to draw six panels.
     `sort=True` orders by estimate and is for a single standalone panel.
     """
-    s = _scale_of(spec)
     labels = list(labels)
     est = np.asarray(estimate, dtype=float)
     lo = np.asarray(lo, dtype=float)
@@ -427,27 +417,25 @@ def forest(ax, labels, estimate, lo, hi, spec=None, order=None,
     err = np.vstack([est - lo, hi - est])
     err[err < 0] = 0.0
 
-    if capsize is None:
-        capsize = 2.0 * s
     if kind == "bar":
         for i in range(len(y)):
             ax.barh(y[i], est[i], height=height,
                     xerr=err[:, i:i + 1], color=colors[i],
                     hatch=None if hatch is None else hatch[idx[i]],
-                    edgecolor="white", linewidth=0.3 * s,
-                    error_kw=dict(ecolor="#333333", elinewidth=0.8 * s,
-                                  capsize=capsize, capthick=0.8 * s),
+                    edgecolor="white", linewidth=0.3,
+                    error_kw=dict(ecolor="#333333", elinewidth=0.8,
+                                  capsize=capsize, capthick=0.8),
                     zorder=3)
     elif kind == "point":
         for i in range(len(y)):
             ax.errorbar(est[i], y[i], xerr=err[:, i:i + 1], fmt="o",
-                        color=colors[i], markersize=3.4 * s,
-                        elinewidth=0.9 * s, capsize=capsize,
-                        capthick=0.9 * s, zorder=3)
+                        color=colors[i], markersize=3.4,
+                        elinewidth=0.9, capsize=capsize,
+                        capthick=0.9, zorder=3)
     else:
         raise ValueError("kind must be 'point' or 'bar'")
 
-    ax.axvline(reference, color="#333333", lw=0.8 * s, ls="-", zorder=2)
+    ax.axvline(reference, color="#333333", lw=0.8, ls="-", zorder=2)
     ax.set_yticks(y)
     ax.set_yticklabels(labels)
     ax.set_ylim(y[0] - 0.7, y[-1] + 0.7)
@@ -466,7 +454,7 @@ def forest(ax, labels, estimate, lo, hi, spec=None, order=None,
 # --------------------------------------------------------------------------
 
 
-def stacked_bars(ax, x, components, colors=None, labels=None, spec=None,
+def stacked_bars(ax, x, components, colors=None, labels=None,
                  width: float = 0.7, total: bool = True,
                  total_color: str = "#000000", value_labels=None,
                  signed: bool = False):
@@ -490,7 +478,6 @@ def stacked_bars(ax, x, components, colors=None, labels=None, spec=None,
 
     Returns the per-group totals.
     """
-    s = _scale_of(spec)
     if isinstance(components, dict):
         labels = list(components.keys()) if labels is None else labels
         comp = np.column_stack([np.asarray(v, dtype=float)
@@ -516,11 +503,11 @@ def stacked_bars(ax, x, components, colors=None, labels=None, spec=None,
             down = np.where(vals < 0, vals, 0.0)
             ax.bar(x, up, bottom=pos_base, width=width,
                    color=None if colors is None else colors[j],
-                   edgecolor="white", linewidth=0.3 * s, zorder=2,
+                   edgecolor="white", linewidth=0.3, zorder=2,
                    label=None if labels is None else labels[j])
             ax.bar(x, down, bottom=neg_base, width=width,
                    color=None if colors is None else colors[j],
-                   edgecolor="white", linewidth=0.3 * s, zorder=2)
+                   edgecolor="white", linewidth=0.3, zorder=2)
             pos_base += up
             neg_base += down
         else:
@@ -531,24 +518,23 @@ def stacked_bars(ax, x, components, colors=None, labels=None, spec=None,
                     "pass signed=True")
             ax.bar(x, vals, bottom=pos_base, width=width,
                    color=None if colors is None else colors[j],
-                   edgecolor="white", linewidth=0.3 * s, zorder=2,
+                   edgecolor="white", linewidth=0.3, zorder=2,
                    label=None if labels is None else labels[j])
             pos_base += vals
 
     totals = comp.sum(axis=1)
     if total:
-        ax.plot(x, totals, color=total_color, lw=1.4 * s, marker="o",
-                markersize=3.5 * s, markerfacecolor=total_color,
+        ax.plot(x, totals, color=total_color, lw=1.4, marker="o",
+                markersize=3.5, markerfacecolor=total_color,
                 markeredgecolor=total_color, zorder=4,
                 label="Total" if labels is not None else None)
     if signed:
-        ax.axhline(0, color="#333333", lw=0.8 * s, zorder=3)
+        ax.axhline(0, color="#333333", lw=0.8, zorder=3)
 
     if value_labels is not None:
-        span = float(np.nanmax(np.abs(totals))) or 1.0
         for xi, tot in zip(x, totals):
             txt = value_labels(tot) if callable(value_labels) else f"{tot:.4g}"
-            ax.annotate(txt, (xi, tot), xytext=(0, 4 * s),
+            ax.annotate(txt, (xi, tot), xytext=(0, 4),
                         textcoords="offset points", ha="center",
                         va="bottom" if tot >= 0 else "top",
                         fontsize=mpl.rcParams["xtick.labelsize"], zorder=5)
@@ -559,7 +545,7 @@ def stacked_bars(ax, x, components, colors=None, labels=None, spec=None,
     return totals
 
 
-def grouped_bars(ax, x, series, colors=None, labels=None, spec=None,
+def grouped_bars(ax, x, series, colors=None, labels=None,
                  ci=None, group_width: float = 0.8, edge: str = "white"):
     """Side-by-side bars for a few series, with intervals rather than stars.
 
@@ -576,7 +562,6 @@ def grouped_bars(ax, x, series, colors=None, labels=None, spec=None,
     crossing and hides the effect size, and readers consistently read three
     stars as "three times as important". Show the interval.
     """
-    s = _scale_of(spec)
     if isinstance(series, dict):
         labels = list(series.keys()) if labels is None else labels
         vals = np.column_stack([np.asarray(v, dtype=float)
@@ -601,11 +586,11 @@ def grouped_bars(ax, x, series, colors=None, labels=None, spec=None,
             err[err < 0] = 0.0
         ax.bar(x + offsets[j], vals[:, j], width=w,
                color=None if colors is None else colors[j % len(colors)],
-               edgecolor=edge, linewidth=0.3 * s, zorder=3,
+               edgecolor=edge, linewidth=0.3, zorder=3,
                label=None if labels is None else labels[j],
                yerr=err,
-               error_kw=dict(ecolor="#333333", elinewidth=0.8 * s,
-                             capsize=2.0 * s, capthick=0.8 * s))
+               error_kw=dict(ecolor="#333333", elinewidth=0.8,
+                             capsize=2.0, capthick=0.8))
     ax.set_xticks(x)
     ax.yaxis.set_major_locator(ticker.MaxNLocator(nbins=4))
     return offsets
@@ -634,9 +619,9 @@ def _t_sf(t: float, dof: float) -> float:
     return float(2 * stats.t.sf(abs(t), dof))
 
 
-def fit_line(ax, x, y, spec=None, level: float = 0.95, color: str = "#d2352c",
+def fit_line(ax, x, y, level: float = 0.95, color: str = "#d2352c",
              band: str = None, scatter: bool = True, point_color: str = "#3C5488",
-             alpha: float = 0.3, size: float = None, extend: bool = False,
+             alpha: float = 0.3, size: float = 12.0, extend: bool = False,
              rasterize_above: int = 5000, annotate: str = "upper left"):
     """Scatter with an OLS fit and a confidence band on the fitted line.
 
@@ -658,7 +643,6 @@ def fit_line(ax, x, y, spec=None, level: float = 0.95, color: str = "#d2352c",
 
     `annotate` places the R^2 / P / n box; pass None to suppress it.
     """
-    s = _scale_of(spec)
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
     ok = np.isfinite(x) & np.isfinite(y)
@@ -682,8 +666,6 @@ def fit_line(ax, x, y, spec=None, level: float = 0.95, color: str = "#d2352c",
     p = _t_sf(slope / se_slope, dof) if se_slope > 0 else 0.0
 
     if scatter:
-        if size is None:
-            size = 12 * s ** 2
         ax.scatter(x, y, s=size, color=point_color, alpha=alpha,
                    linewidths=0, zorder=2,
                    rasterized=n > rasterize_above)
@@ -696,12 +678,12 @@ def fit_line(ax, x, y, spec=None, level: float = 0.95, color: str = "#d2352c",
 
     ax.fill_between(grid, fitted - half, fitted + half,
                     color=band or color, alpha=0.18, linewidth=0, zorder=3)
-    ax.plot(grid, fitted, color=color, lw=1.5 * s, zorder=4)
+    ax.plot(grid, fitted, color=color, lw=1.5, zorder=4)
 
     stats_out = dict(slope=slope, intercept=intercept, r2=r2, p=p, n=n,
                      se_slope=se_slope)
     if annotate:
-        stat_box(ax, spec=spec, loc=annotate, r2=r2, p=p, n=n)
+        stat_box(ax, loc=annotate, r2=r2, p=p, n=n)
     return stats_out
 
 
@@ -722,7 +704,7 @@ def _smooth2d(field, sigma: float):
     return out
 
 
-def density_field(ax, x, y, spec=None, bins: int = 60, smooth: float = 1.5,
+def density_field(ax, x, y, bins: int = 60, smooth: float = 1.5,
                   cmap="Blues", log: bool = False, clip=(0, 99),
                   fill_background: bool = True, levels: int = None):
     """A 2D density surface, for the scatter that has too many points to be one.
@@ -848,7 +830,7 @@ def state_bands(ax, spans, color: str, label: str = None, alpha: float = 0.25,
 # --------------------------------------------------------------------------
 
 
-def matrix_panel(ax, M, labels=None, spec=None, cmap="RdBu_r",
+def matrix_panel(ax, M, labels=None, cmap="RdBu_r",
                  vcenter: float = 0.0, vlim=None, triangle: str = None,
                  annotate=None, grid_color: str = "white",
                  fmt: str = "{:.2f}"):
@@ -873,7 +855,6 @@ def matrix_panel(ax, M, labels=None, spec=None, cmap="RdBu_r",
       when they matter more than the pattern, the answer is a table.
       Pass True or False to override the measurement.
     """
-    s = _scale_of(spec)
     M = np.asarray(M, dtype=float)
     if M.ndim != 2:
         raise ValueError("M must be 2-D")
@@ -900,7 +881,7 @@ def matrix_panel(ax, M, labels=None, spec=None, cmap="RdBu_r",
 
     mesh = ax.pcolormesh(np.ma.masked_invalid(D), cmap=cmap, vmin=vmin,
                          vmax=vmax, edgecolors=grid_color,
-                         linewidth=0.4 * s, shading="flat")
+                         linewidth=0.4, shading="flat")
     ax.set_aspect("equal")
     ax.invert_yaxis()                       # row 0 at the top, like the table
     ax.set_xticks(np.arange(n_c) + 0.5)
@@ -936,20 +917,18 @@ def matrix_panel(ax, M, labels=None, spec=None, cmap="RdBu_r",
 # --------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    from nature_style import (apply_style, clean_axes, panel, panel_letter,
-                              DIVERGING, MONTHS, SEQ_BLUE)
+    from nature_style import (audit_figure, clean_axes, label_panels, new_figure,
+                              MONTHS)
 
     rng = np.random.default_rng(11)
-    p = panel(placed_mm=180, aspect=0.62, draw_scale=2.0)
-    apply_style(p)
-    fig = plt.figure(figsize=p.figsize)
+    fig, spec = new_figure("double", height_mm=108)
     axes, _ = ragged_grid(fig, 8, 4)
 
     # a -- distributions, unbalanced on purpose: group x is n = 9 and the
     #      violin is as wide as the others until the counts are shown.
     groups = [rng.gamma(3 + i * 0.4, 1.2, size=n)
               for i, n in enumerate([300, 220, 9, 180])]
-    sm = violin_box(axes[0], groups, colors=MONTHS[::3], spec=p, show_n=True,
+    sm = violin_box(axes[0], groups, colors=MONTHS[::3], show_n=True,
                     labels=list("vwxy"))
     axes[0].set_ylabel(r"Yield (t ha$^{-1}$)")
 
@@ -957,7 +936,7 @@ if __name__ == "__main__":
     names = ["Irradiance", "Wind speed", "Demand", "Storage", "Slope"]
     est = np.array([0.42, -0.21, 0.06, 0.55, -0.38])
     half = np.array([0.11, 0.09, 0.19, 0.14, 0.12])
-    forest(axes[1], names, est, est - half, est + half, spec=p)
+    forest(axes[1], names, est, est - half, est + half)
     axes[1].set_xlabel(r"Standardised $\beta$")
 
     # c -- composition, with the total as its own mark
@@ -966,7 +945,7 @@ if __name__ == "__main__":
             "Storage": np.array([1.0, 1.5, 2, 2.2, 2.4]),
             "Conventional": np.array([4.0, 3, 2, 1.5, 1])}
     stacked_bars(axes[2], xs, comp, colors=["#4C72B0", "#DDAA33", "#808080"],
-                 spec=p, value_labels=lambda v: f"{v:.0f}")
+                 value_labels=lambda v: f"{v:.0f}")
     axes[2].set_xticklabels([f"S{i}" for i in xs])
     axes[2].set_ylabel(r"Cost (USD capita$^{-1}$)")
 
@@ -974,67 +953,66 @@ if __name__ == "__main__":
     signed = {"Inflow": np.array([3.0, 4, 5, 2, 1]),
               "Outflow": np.array([-2.0, -5, -1, -3, -4])}
     stacked_bars(axes[3], xs, signed, colors=["#0B75B3", "#C84747"],
-                 spec=p, signed=True)
+                 signed=True)
     axes[3].set_ylabel("Net flow (GWh)")
 
     # e -- grouped bars with intervals, never stars
     vals = np.array([[3.0, 4, 5], [4.0, 5, 6], [5.0, 5.5, 7]])
     ci = np.dstack([vals - 0.6, vals + 0.6])
-    grouped_bars(axes[4], np.arange(3), vals, ci=ci, spec=p,
+    grouped_bars(axes[4], np.arange(3), vals, ci=ci,
                  colors=["#E64B35", "#4DBBD5", "#00A087"])
     axes[4].set_ylabel("Rate (%)")
 
     # f -- fit with a band that stops at the data
     fx = rng.normal(10, 3, 4000)
     fy = 2.5 * fx + rng.normal(0, 6, 4000) + 4
-    st = fit_line(axes[5], fx, fy, spec=p)
+    st = fit_line(axes[5], fx, fy)
     axes[5].set_xlabel("Predictor (unit)")
 
     # g -- the same pairs as a density, because 4000 points is not a scatter
-    mesh, _, _ = density_field(axes[6], fx, fy, spec=p, cmap="Blues", log=True)
+    mesh, _, _ = density_field(axes[6], fx, fy, cmap="Blues", log=True)
     axes[6].set_xlabel("Predictor (unit)")
-    cb = fig.colorbar(mesh, ax=axes[6], pad=0.02, fraction=0.05)
-    cb.set_label("Count")            # a density panel without one is unreadable
-    cb.outline.set_linewidth(0.4 * p.draw_scale)
+    cb = fig.colorbar(mesh, ax=axes[6], pad=0.02, fraction=0.06)
+    cb.set_label("Count")
+    cb.outline.set_linewidth(0.4)
 
     # h -- a correlation matrix, centred and half-masked
     X = rng.normal(size=(200, 6))
     X[:, 1] += X[:, 0] * 1.5
     X[:, 2] -= X[:, 0]
     mesh_m = matrix_panel(axes[7], np.corrcoef(X.T), labels=list("abcdef"),
-                          spec=p, triangle="lower")
-    cbm = fig.colorbar(mesh_m, ax=axes[7], pad=0.02, fraction=0.05)
+                          triangle="lower")
+    cbm = fig.colorbar(mesh_m, ax=axes[7], pad=0.02, fraction=0.06)
     cbm.set_label("Pearson r")
-    cbm.outline.set_linewidth(0.4 * p.draw_scale)
+    cbm.outline.set_linewidth(0.4)
 
     for i, ax in enumerate(axes):
         if i not in (6, 7):
             clean_axes(ax)
-        panel_letter(ax, chr(97 + i))
 
-    fig.tight_layout()
-    fig.savefig("demo_panels.png", dpi=200, bbox_inches="tight")
+    if hasattr(fig, "get_layout_engine") and fig.get_layout_engine() is not None:
+        fig.get_layout_engine().set(h_pad=0.05, w_pad=0.04,
+                                    rect=(0.0, 0.0, 1.0, 0.96))
+    label_panels(fig, axes)
+    audit_figure(fig, spec)
+    fig.savefig("demo_panels.png", dpi=300)
 
-    # A state timeline is a wide panel; it gets its own figure.
-    p2 = panel(placed_mm=180, aspect=0.22, draw_scale=2.0)
-    apply_style(p2)
-    fig2, ax = plt.subplots(figsize=p2.figsize)
+    # A state timeline is a wide single-panel figure at 1:1 double-column width.
+    fig2, spec2 = new_figure("double", height_mm=44)
+    ax = fig2.add_subplot(1, 1, 1)
     t = np.arange(0, 24, 1 / 12)
     power = np.clip(np.sin((t - 6) / 12 * np.pi), 0, None) * 3200
     power *= 1 - 0.5 * (rng.random(t.size) < 0.08)
     watts, unit, _ = auto_unit(power, "W")
     parked = (t % 24 < 7) | (t % 24 > 19)
-    # Shading arrives in blocks, not as independent samples: a state column
-    # that flickers every sample is a sampling artefact, and min_length is
-    # what keeps those out of the panel.
     shaded = np.zeros(t.size, dtype=bool)
     for start in (8.6, 12.4, 14.2, 15.0):
         shaded |= (t >= start) & (t < start + 0.45)
-    shaded |= rng.random(t.size) < 0.02          # single-sample flicker
+    shaded |= rng.random(t.size) < 0.02
     state_bands(ax, runs(parked, t), "#FDDBC7", label="Parked", alpha=0.5)
     state_bands(ax, runs(shaded, t, min_length=3), "#aba197", label="Shaded",
                 alpha=0.35, zorder=2)
-    ax.plot(t, watts, color="#E64B35", lw=1.2 * p2.draw_scale, zorder=4)
+    ax.plot(t, watts, color="#E64B35", lw=1.2, zorder=4)
     clean_axes(ax)
     headroom(ax, watts)
     ax.set_xlim(0, 24)
@@ -1042,8 +1020,8 @@ if __name__ == "__main__":
     ax.set_xlabel("Hour of day")
     ax.set_ylabel(f"Power ({unit})")
     ax.legend(frameon=False, ncol=2, loc="upper left")
-    fig2.tight_layout()
-    fig2.savefig("demo_panels_timeline.png", dpi=200, bbox_inches="tight")
+    audit_figure(fig2, spec2)
+    fig2.savefig("demo_panels_timeline.png", dpi=300)
 
     print(f"violin group sizes : {[d['n'] for d in sm]}")
     print(f"fit                : slope={st['slope']:.3f} r2={st['r2']:.3f} "

@@ -507,6 +507,9 @@ Before returning a recommendation, verify:
 - <n> issues: <list with severity>
 
 ### 10. Handoff
-- Next: `nature-figure-production` for sizing, style, and export.
-- Deliverable from the plotting code is the **data layer only**: marks, axes, ticks.
-  Titles, callouts, and explanatory text are added at assembly, not in the script.
+- Next: `nature-figure-production` for 1:1 canvas sizing, composite layout, styling,
+  export, and visual self-inspection.
+- Deliverable from the plotting code is the **complete 1:1 composite figure**
+  (marks, axes, ticks, aligned panel letters, shared legend, and concise data-derived
+  annotations) with every text element kept as editable vector; explanatory prose
+  belongs in the caption.

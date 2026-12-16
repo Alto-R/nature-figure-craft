@@ -14,9 +14,32 @@ All notable changes to this project are recorded here. The format follows
   scope, and explicit Codex invocation examples in both READMEs.
 - Root `AGENTS.md` with repository guidance for Codex contributors, plus shared
   resource-path and cross-client handoff guidance in both skills.
+- Direct 1:1 composite-figure primitives in `nature_style.py`: `FigureSpec`,
+  `figure_spec()`, `new_figure()` (with `journal` and `readable` typography
+  presets), physically aligned `label_panels()` across unequal/fixed-aspect
+  subplots, `shared_legend()` for dedicated `GridSpec` legend slots,
+  `pdf_size_mm()`, and `audit_figure()` (verifying exported PDF `/MediaBox`
+  width drift, 50 MB cap, font bounds, and cross-panel tick/label uniformity).
+- Composite-slot support in `nature_map.map_axes(fig=..., subplot_spec=...)` and
+  `nature_quadrant.partition_legend(ax=...)`.
 
 ### Changed
 
+- **Direct 1:1 composite production replaces panel-splitting and standalone
+  legends as the default workflow** across `nature-figure-production`,
+  `chart-type-chooser` handoff, references and both READMEs. Standard multi-panel
+  figures are now generated directly at exact 88 mm or 180 mm printed width with
+  one unified typography scale (default `journal` preset: 6.5 pt axes/ticks/
+  legends, 7.0 pt annotations, 8.5 pt bold panel letters; hard bounds 5–10 pt),
+  in-script editable vector annotations, fixed-canvas export (`tight=False` by
+  default to prevent `bbox_inches='tight'` width drift), and a mandatory visual
+  self-inspection loop. Modular panel export is retained only as a documented
+  cross-tool exception (R `circlize`, Plotly Sankey, external schematics/photos).
+- **Clean API refactor across Python plotting modules (`nature_style.py`,
+  `nature_panels.py`, `nature_quadrant.py`, `nature_map.py`)**: removed
+  `panel()`, `draw_scale`, `BODY_PT_BY_WIDTH`, `landed_report()`,
+  `export_legend()`, and per-function `spec=` scaling parameters in favour of
+  direct 1:1 printed weights.
 - Both READMEs, the contribution guide and issue template now cover Claude Code
   and Codex. Installation examples create the destination directory first and
   include Windows PowerShell commands and Python dependency setup.

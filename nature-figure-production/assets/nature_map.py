@@ -16,15 +16,16 @@ carrying more than one claim.
     4  points         one mark per site, encoded by value
     5  marginals      profiles along longitude / latitude beside the panel
 
-    from nature_style import panel, apply_style, save_all
+    from nature_style import new_figure, label_panels, save_all
     from nature_map import map_axes, value_points, add_colorbar
 
-    p = panel(placed_mm=120, aspect=0.5, draw_scale=2)
-    apply_style(p)
-    fig, ax = map_axes(p)                       # global Robinson by default
-    sc = value_points(ax, lon, lat, value, spec=p)
-    add_colorbar(fig, ax, sc, 'Value (unit)', spec=p)
-    save_all('fig1_a_map', fig)
+    fig, spec = new_figure("double", height_mm=105)
+    gs = fig.add_gridspec(2, 1, height_ratios=[1.6, 1.0])
+    _, ax_map = map_axes(fig=fig, subplot_spec=gs[0])
+    sc = value_points(ax_map, lon, lat, value)
+    add_colorbar(fig, ax_map, sc, 'Value (unit)')
+    ...
+    save_all('fig1', fig, spec=spec)
 
 Everything is a parameter. The basemap defaults come from BASEMAP_PRESETS. They
 are presets, not derivations, and switching preset is expected.
@@ -137,11 +138,10 @@ BASEMAP_PRESETS = {
     # the variable has no meaningful midpoint and a reader might infer one.
     # NOTE ON THE LINE WIDTHS. The source script drew at 14 x 6 in (355 mm) and
     # wrote lw=0.7 for the coastline, lw=0.5 for borders. Those are DRAWN widths
-    # at a 355 mm canvas that lands on a 178 mm column -- i.e. landed 0.35 and
-    # 0.25. Preset values here are landed (map_axes multiplies by draw_scale),
-    # so they are halved rather than transcribed. Copying 0.7 straight across
-    # doubles the coastline and turns the linework back into a grey smear,
-    # which is the first thing this preset was supposed to fix.
+    # at a 355 mm canvas that lands on a 178 mm column -- i.e. 1:1 printed 0.35
+    # and 0.25. Preset values here are already 1:1 printed weights. Copying 0.7
+    # straight across doubles the coastline and turns the linework back into a
+    # grey smear, which is the first thing this preset was supposed to fix.
     "published_linework": {
         "land": "#CECECE", "land_alpha": 0.2,
         "ocean": "#FFFFFF", "ocean_alpha": 1.0,
@@ -254,45 +254,30 @@ def pick_cmap(values, diverging=None, center=0.0, robust=98):
     return PALETTES["sequential"], mpl.colors.Normalize(vmin=lo, vmax=hi)
 
 
-def _scale_of(spec) -> float:
-    return getattr(spec, "draw_scale", 1.0) if spec is not None else 1.0
-
-
 # --------------------------------------------------------------------------
 # Layer 1 -- basemap
 # --------------------------------------------------------------------------
 
 
-def map_axes(spec=None, figsize=None, projection=None, extent=None,
-             land=True, ocean=True, coastline=True, borders=None,
-             frame=None, coastline_weight=None, resolution=None, grid=None):
-    """Figure + GeoAxes carrying the basemap.
+def map_axes(fig=None, subplot_spec=None, ax=None, figsize=None,
+             projection=None, extent=None, land=True, ocean=True,
+             coastline=True, borders=None, frame=None, coastline_weight=None,
+             resolution=None, grid=None):
+    """Create or style a GeoAxes carrying the basemap, returning ``(fig, ax)``.
+
+    Works seamlessly inside a multi-panel composite figure or standalone:
+
+    * Composite GridSpec: ``_, ax = map_axes(fig=fig, subplot_spec=gs[0, :])``
+    * Existing GeoAxes:   ``_, ax = map_axes(ax=ax)``
+    * Standalone 1-panel: ``fig, ax = map_axes(figsize=spec.figsize)``
 
     projection : a cartopy CRS, or a name ('Robinson', 'PlateCarree',
         'Mollweide', 'LambertConformal', ...). Default: Robinson for a global
         panel, PlateCarree when `extent` restricts it to a region.
     extent : (lon_min, lon_max, lat_min, lat_max) for a regional map; None for
         global.
-    borders, frame, coastline_weight, resolution : default to the active preset
-        (see BASEMAP_PRESETS). Pass a value to override for one panel.
-
-        borders -- national borders. On in 'global_points' and 'regional': they
-            give the reader landmarks to locate sites against, which is most of
-            what a map panel is for. Turn off for a continuous field, or where
-            the borders would themselves be read as data.
-        frame -- panel outline. On in 'global_points' and 'regional'. Turn off
-            when the map is an inset, or when sibling panels are frameless.
-        coastline_weight -- multiplier on the preset coastline width. Raise it
-            (1.5-2) when the coastline is the subject and the hairline default
-            disappears; 'regional' already does this.
-        resolution -- '110m' global, '50m' continental, '10m' national. Higher
-            resolution on a small panel is wasted file size.
-        grid -- draw the lon/lat graticule as part of the basemap. Off in
-            'global_points', on in 'published_linework' and 'regional'. It is a
-            preset key rather than a global rule because whether a graticule is
-            clutter depends on the rest of the basemap: over solid grey land it
-            is a fourth grey layer nobody reads, but over near-white land with
-            no frame it is the only thing giving the panel structure.
+    borders, frame, coastline_weight, resolution, grid : default to the active
+        preset (see BASEMAP_PRESETS). Pass a value to override for one panel.
     """
     if borders is None:
         borders = BASEMAP.get("borders", True)
@@ -312,12 +297,20 @@ def map_axes(spec=None, figsize=None, projection=None, extent=None,
     elif isinstance(projection, str):
         projection = getattr(ccrs, projection)()
 
-    if figsize is None:
-        figsize = spec.figsize if spec is not None else (7.09, 3.2)
-    s = _scale_of(spec)
+    if ax is not None:
+        fig = ax.figure
+    elif fig is not None:
+        slot = subplot_spec if subplot_spec is not None else (1, 1, 1)
+        if isinstance(slot, tuple):
+            ax = fig.add_subplot(*slot, projection=projection)
+        else:
+            ax = fig.add_subplot(slot, projection=projection)
+    else:
+        if figsize is None:
+            figsize = (180 / 25.4, 90 / 25.4)
+        fig = plt.figure(figsize=figsize)
+        ax = fig.add_subplot(1, 1, 1, projection=projection)
 
-    fig = plt.figure(figsize=figsize)
-    ax = fig.add_subplot(1, 1, 1, projection=projection)
     ax.set_facecolor(BASEMAP["ocean"])
 
     if ocean:
@@ -330,13 +323,13 @@ def map_axes(spec=None, figsize=None, projection=None, extent=None,
                        alpha=BASEMAP["land_alpha"], zorder=0)
     if coastline:
         ax.add_feature(cfeature.COASTLINE.with_scale(resolution),
-                       linewidth=BASEMAP["coastline_width"] * s * coastline_weight,
+                       linewidth=BASEMAP["coastline_width"] * coastline_weight,
                        edgecolor=BASEMAP["coastline"],
                        alpha=BASEMAP["coastline_alpha"], zorder=1)
     if borders:
         ax.add_feature(cfeature.BORDERS.with_scale(resolution),
                        linestyle=BASEMAP["border_style"],
-                       linewidth=BASEMAP["border_width"] * s,
+                       linewidth=BASEMAP["border_width"],
                        edgecolor=BASEMAP["border"],
                        alpha=BASEMAP["border_alpha"], zorder=1)
 
@@ -348,7 +341,7 @@ def map_axes(spec=None, figsize=None, projection=None, extent=None,
     for name, sp in ax.spines.items():
         if name == "geo" and frame:
             sp.set_visible(True)
-            sp.set_linewidth(BASEMAP["frame_width"] * s)
+            sp.set_linewidth(BASEMAP["frame_width"])
             sp.set_edgecolor(BASEMAP["frame"])
         else:
             sp.set_visible(False)
@@ -356,11 +349,11 @@ def map_axes(spec=None, figsize=None, projection=None, extent=None,
     ax.set_yticks([])
     ax.patch.set_visible(True)
     if grid:
-        graticule(ax, spec)
+        graticule(ax)
     return fig, ax
 
 
-def graticule(ax, spec=None, dlon=60, dlat=30, labels=None):
+def graticule(ax, dlon=60, dlat=30, labels=None):
     """Dashed lon/lat graticule.
 
     labels defaults to the active preset's `graticule_labels` -- off in
@@ -376,7 +369,6 @@ def graticule(ax, spec=None, dlon=60, dlat=30, labels=None):
 
     if labels is None:
         labels = BASEMAP.get("graticule_labels", False)
-    s = _scale_of(spec)
     # draw_labels must be the SIDE LIST, not True-plus-`gl.right_labels = False`.
     # On a non-rectangular projection cartopy resolves the boolean attributes
     # against the projection edge rather than against a rectangle, and the
@@ -385,7 +377,7 @@ def graticule(ax, spec=None, dlon=60, dlat=30, labels=None):
     # projection.
     sides = ["left", "bottom"] if labels is True else labels
     gl = ax.gridlines(crs=ccrs.PlateCarree(), draw_labels=sides or False,
-                      linewidth=0.3 * s, color=BASEMAP["graticule"],
+                      linewidth=0.3, color=BASEMAP["graticule"],
                       alpha=0.6, linestyle="--",
                       xlocs=range(-180, 181, dlon),
                       ylocs=range(-90, 91, dlat))
@@ -412,8 +404,8 @@ def _read_polygons(source):
     return gpd.read_file(source)
 
 
-def polygon_overlay(ax, source, spec=None, edgecolor=None, facecolor="none",
-                    linestyle="--", linewidth=None, label_column=None,
+def polygon_overlay(ax, source, edgecolor=None, facecolor="none",
+                    linestyle="--", linewidth: float = 0.4, label_column=None,
                     zorder=2):
     """Outline reference or administrative polygons over the basemap.
 
@@ -422,12 +414,10 @@ def polygon_overlay(ax, source, spec=None, edgecolor=None, facecolor="none",
     does not refer to the regions -- outlines are expensive ink.
 
     label_column : draw each polygon's label at its largest part's centroid.
-        Default None, because region names belong to the text layer and are
-        normally placed at assembly, where the whole figure is visible.
+        Keep labels selective so they never overlap marks.
     """
     import cartopy.crs as ccrs
 
-    s = _scale_of(spec)
     polys = _read_polygons(source)
     if polys is None or len(polys) == 0:
         return polys
@@ -435,7 +425,7 @@ def polygon_overlay(ax, source, spec=None, edgecolor=None, facecolor="none",
     ax.add_geometries(list(polys.geometry), crs=ccrs.PlateCarree(),
                       facecolor=facecolor,
                       edgecolor=edgecolor or BASEMAP["polygon_edge"],
-                      linewidth=(0.4 * s) if linewidth is None else linewidth,
+                      linewidth=linewidth,
                       linestyle=linestyle, zorder=zorder)
 
     if label_column:
@@ -454,8 +444,8 @@ def polygon_overlay(ax, source, spec=None, edgecolor=None, facecolor="none",
     return polys
 
 
-def choropleth(ax, source, column, spec=None, cmap=None, norm=None,
-               center=0.0, edgecolor="white", linewidth=None, zorder=2,
+def choropleth(ax, source, column, cmap=None, norm=None,
+               center=0.0, edgecolor="white", linewidth: float = 0.2, zorder=2,
                missing_color="#F2F2F2"):
     """Fill polygons by value.
 
@@ -468,7 +458,6 @@ def choropleth(ax, source, column, spec=None, cmap=None, norm=None,
     """
     import cartopy.crs as ccrs
 
-    s = _scale_of(spec)
     polys = _read_polygons(source)
     v = polys[column].astype(float).values
 
@@ -482,7 +471,7 @@ def choropleth(ax, source, column, spec=None, cmap=None, norm=None,
         color = missing_color if not np.isfinite(val) else cmap(norm(val))
         ax.add_geometries([geom], crs=ccrs.PlateCarree(), facecolor=color,
                           edgecolor=edgecolor,
-                          linewidth=(0.2 * s) if linewidth is None else linewidth,
+                          linewidth=linewidth,
                           zorder=zorder)
 
     sm = mpl.cm.ScalarMappable(cmap=cmap, norm=norm)
@@ -495,7 +484,7 @@ def choropleth(ax, source, column, spec=None, cmap=None, norm=None,
 # --------------------------------------------------------------------------
 
 
-def density_field(ax, lon, lat, values=None, spec=None, bandwidth=8.0,
+def density_field(ax, lon, lat, values=None, bandwidth=8.0,
                   resolution=1.0, levels=8, threshold_pct=90, clip_pct=99,
                   cmap=None, alpha=0.55, zorder=3):
     """Smoothed spatial density of the sites, optionally weighted by a value.
@@ -560,7 +549,7 @@ def density_field(ax, lon, lat, values=None, spec=None, bandwidth=8.0,
 # --------------------------------------------------------------------------
 
 
-def value_points(ax, lon, lat, values, spec=None, cmap=None, norm=None,
+def value_points(ax, lon, lat, values, cmap=None, norm=None,
                  vmin=None, vmax=None, center=0.0,
                  size=6.0, size_range=None, ring="auto", ring_width=0.25,
                  zorder=10, rasterized=None):
@@ -588,15 +577,10 @@ def value_points(ax, lon, lat, values, spec=None, cmap=None, norm=None,
     lon = np.asarray(lon, dtype=float)
     lat = np.asarray(lat, dtype=float)
     v = np.asarray(values, dtype=float)
-    s = _scale_of(spec)
 
     if cmap is None or norm is None:
         auto_cmap, auto_norm = pick_cmap(v, center=center)
         if cmap is None:
-            # A preset may name a house ramp for one-directional variables.
-            # It only applies when pick_cmap did NOT ask for a diverging ramp:
-            # if the variable straddles the reference value, the neutral colour
-            # has to sit at that value and a house ramp cannot honour that.
             house = BASEMAP.get("point_ramp")
             if house and auto_cmap != PALETTES["diverging"]:
                 cmap = PALETTES.get(house, house)
@@ -615,7 +599,6 @@ def value_points(ax, lon, lat, values, spec=None, cmap=None, norm=None,
         lo, hi = norm.vmin, norm.vmax
         f = np.clip((v - lo) / (hi - lo), 0, 1) if hi > lo else np.zeros_like(v)
         sizes = size_range[0] + f * (size_range[1] - size_range[0])
-    sizes = sizes * s ** 2
 
     if ring == "auto":
         ring = "#2b2b2b" if len(v) >= RING_AUTO_N else None
@@ -627,27 +610,37 @@ def value_points(ax, lon, lat, values, spec=None, cmap=None, norm=None,
     return ax.scatter(lon[order], lat[order], c=v[order], s=sizes[order],
                       cmap=cmap, norm=norm, transform=ccrs.PlateCarree(),
                       edgecolors=ring if ring else "none",
-                      linewidths=(ring_width * s) if ring else 0,
+                      linewidths=ring_width if ring else 0,
                       zorder=zorder, rasterized=rasterized)
 
 
-def add_colorbar(fig, ax, mappable, label, spec=None, orientation="horizontal",
+def add_colorbar(fig, ax, mappable, label, cax=None, orientation="horizontal",
                  shrink=0.6, pad=None, aspect=40, extend="neither"):
-    """Colour bar in house proportions, sized from the current style.
+    """Colour bar in house proportions, sized from the current 1:1 style.
+
+    Pass `cax=` to place the bar in a dedicated GridSpec slot, or pass `ax=`
+    (either one axes or a list of axes sharing one scale).
 
     pad : default 0.05, or 0.10 below a map whose graticule prints bottom
         labels -- those labels sit outside the axes bbox, so the usual pad puts
         the colour bar on top of them.
     """
-    s = _scale_of(spec)
-    if pad is None:
-        pad = 0.10 if getattr(ax, "_house_bottom_graticule", False) else 0.05
-    cbar = fig.colorbar(mappable, ax=ax, orientation=orientation,
-                        shrink=shrink, pad=pad, aspect=aspect, extend=extend)
+    if cax is not None:
+        cbar = fig.colorbar(mappable, cax=cax, orientation=orientation,
+                            extend=extend)
+    else:
+        if pad is None:
+            axes_list = ax if isinstance(ax, (list, tuple)) else [ax]
+            has_bottom = any(getattr(a, "_house_bottom_graticule", False)
+                             for a in axes_list)
+            pad = 0.10 if has_bottom else 0.05
+        cbar = fig.colorbar(mappable, ax=ax, orientation=orientation,
+                            shrink=shrink, pad=pad, aspect=aspect,
+                            extend=extend)
     cbar.set_label(label, fontsize=mpl.rcParams["axes.labelsize"])
     cbar.ax.tick_params(labelsize=mpl.rcParams["xtick.labelsize"],
-                        width=0.6 * s, length=2.5 * s)
-    cbar.outline.set_linewidth(0.4 * s)
+                        width=0.6, length=2.5)
+    cbar.outline.set_linewidth(0.4)
     return cbar
 
 
@@ -656,7 +649,7 @@ def add_colorbar(fig, ax, mappable, label, spec=None, orientation="horizontal",
 # --------------------------------------------------------------------------
 
 
-def marginal_profile(ax, coord, values, axis="lon", spec=None, bin_width=None,
+def marginal_profile(ax, coord, values, axis="lon", bin_width=None,
                      stat="median", smooth=True, color=None, fill=True,
                      min_n=1):
     """Binned statistic of `values` along longitude or latitude.
@@ -676,7 +669,6 @@ def marginal_profile(ax, coord, values, axis="lon", spec=None, bin_width=None,
     """
     coord = np.asarray(coord, dtype=float)
     v = np.asarray(values, dtype=float)
-    s = _scale_of(spec)
     color = color or BASEMAP["profile"]
 
     if axis == "lon":
@@ -718,7 +710,7 @@ def marginal_profile(ax, coord, values, axis="lon", spec=None, bin_width=None,
         xs, ys = centers, prof
 
     if axis == "lon":
-        ax.plot(xs, ys, color=color, linewidth=0.9 * s)
+        ax.plot(xs, ys, color=color, linewidth=0.9)
         if fill:
             ax.fill_between(xs, 0, ys, where=~np.isnan(ys),
                             alpha=0.25, color=color, linewidth=0)
@@ -728,7 +720,7 @@ def marginal_profile(ax, coord, values, axis="lon", spec=None, bin_width=None,
         for name in ("top", "right", "bottom"):
             ax.spines[name].set_visible(False)
     else:
-        ax.plot(ys, xs, color=color, linewidth=0.9 * s)
+        ax.plot(ys, xs, color=color, linewidth=0.9)
         if fill:
             ax.fill_betweenx(xs, 0, ys, where=~np.isnan(ys),
                              alpha=0.25, color=color, linewidth=0)

@@ -27,7 +27,7 @@ Two research-figure skills for **Claude Code and OpenAI Codex**, plus four plott
 
 I'm [Churui Huang](https://alto-r.github.io/), a postgraduate at Peking University. My research interests sit at the intersection of energy and transport systems · energy geography · urban computing · optimization · artificial intelligence.
 
-This is what accumulated from my own submissions: the palettes, the layout rules, the map layer ordering, how a region plot's dividing lines get justified, the render-panels-separately-then-assemble pipeline — most of it comes from figures I actually drew for manuscripts.
+This is what accumulated from my own submissions: the palettes, the layout rules, the map layer ordering, how a region plot's dividing lines get justified, and the 1:1 multi-panel composition and visual-QA constraints — most of it comes from figures I actually drew for manuscripts.
 
 **It keeps growing.** Every new paper and every new batch of figures adds whatever I got wrong and whatever rule came out of it — `palettes.md` in particular is meant to thicken over time.
 
@@ -52,7 +52,7 @@ What changed in each release is in [CHANGELOG.md](CHANGELOG.md). Issues pointing
 Most bad figures are not badly *rendered* — they are badly *chosen*. A beautifully styled grouped bar chart of a time series is still the wrong figure. So the work is split in two, one skill each:
 
 - **`chart-type-chooser`** — used *before* any plotting code. It profiles the data first, then asks what one sentence the figure has to make the reader remember, and returns two or three candidate chart types, the rejected alternatives *with reasons*, an encoding plan, and an anti-pattern check. Covers ~70 chart types across nine communicative intents.
-- **`nature-figure-production`** — used *after* the chart type is fixed. It applies the Nature-family final-artwork specification (88/180 mm column widths, landed type sizes, editable vector, RGB, 50 MB cap) and house style, adds recipes for the recurring panel families (distributions, coefficients, compositions, fits, densities, state timelines, matrices) and for the three that carry their own geometry (maps, region plots, chord diagrams), and runs the real production pipeline: panels rendered separately, legends exported standalone, assembly in a vector tool.
+- **`nature-figure-production`** — used *after* the chart type is fixed. It builds complete 1:1 multi-panel figures directly in one script to Nature-family final-artwork specifications (exact 88/180 mm widths, uniform journal typography across panels, editable vector, RGB, 50 MB cap) and house style, adds recipes for the recurring panel families (distributions, coefficients, compositions, fits, densities, state timelines, matrices) and geometry-heavy families (maps, region plots, chord diagrams), and pairs physically aligned panel letters and in-figure shared legends with automated PDF audits and visual self-inspection.
 
 Neither makes the scientific judgement for you. They handle the part after it — getting that judgement onto the page reliably.
 
@@ -130,7 +130,7 @@ Ask normally in Claude Code or Codex, for example, "help me choose a chart for t
 
 ```text
 $chart-type-chooser Profile data.csv, recommend chart types for regional differences, and explain the tradeoffs.
-$nature-figure-production Use the agreed chart type and encoding plan, export PDF, SVG and PNG, and check landed type sizes.
+$nature-figure-production Use the agreed chart type and encoding plan to build a 1:1 composite figure, export PDF, SVG and PNG, audit dimensions/fonts, and visually inspect the layout.
 ```
 
 Carry the agreed claim, data paths, filters, chart type and encoding plan into the production step. To continue in another Claude Code / Codex session, provide those decisions and the existing plotting scripts. Chord diagrams additionally need R and `circlize`; maps need `cartopy` / `geopandas`, and `.xlsx` input needs `openpyxl`.
@@ -163,22 +163,22 @@ nature-figure-craft/
     │   ├── composition.md              # ten multi-panel layout templates
     │   ├── quadrant.md                 # region plots: where dividers come from, naming, layers, legend
     │   ├── maps.md                     # map panels: layer stack, basemap presets, points vs polygons
-    │   └── workflow.md                 # panel-separated pipeline + pre-submission checklist
+    │   └── workflow.md                 # 1:1 composite pipeline, layout rules, visual QA + pre-submission checklist
     └── assets/
-        ├── nature_style.py             # panel() / apply_style() / landed_report() / save_all()
-        │                               #   + every palette constant, diverging_cmap(), palette_report()
+        ├── nature_style.py             # new_figure() / apply_style() / label_panels() / shared_legend()
+        │                               #   / audit_figure() / save_all() + all palettes, palette_report()
         ├── nature_panels.py            # panel families: violin / forest / stack / fit / density / state bands / matrix
-        ├── nature_map.py               # five map layers: basemap / polygons / field / points / marginals
-        ├── nature_quadrant.py          # region plots: thresholds / backgrounds / bubbles / insets / legend
-        └── nature_chord.R              # chord diagrams (circlize): opacity-encoded flow, vector export
+        ├── nature_map.py               # five map layers (drops straight into composite GridSpec): basemap / polygons / field / points / marginals
+        ├── nature_quadrant.py          # region plots: thresholds / backgrounds / bubbles / insets / embedded legend
+        └── nature_chord.R              # chord diagrams (circlize, cross-tool exception): opacity-encoded flow, vector export
 ```
 
-Four of the assets carry their own self-test on synthetic data — run them and you get demo figures:
+Four of the assets carry their own 1:1 self-test on synthetic data — run them and you get demo figures:
 
 ```bash
-python nature_style.py      # demo panel + palette health report
+python nature_style.py      # 1:1 double-column composite demo + PDF audit + palette report
 python nature_panels.py     # demo_panels.png (eight panel families) / demo_panels_timeline.png
-python nature_quadrant.py   # demo_quadrant.png / _legend.png / _2x2.png
+python nature_quadrant.py   # demo_quadrant.png (composite with embedded partition legend & zoom inset)
 Rscript nature_chord.R      # demo_chord_ungrouped.* / _grouped.* / _legend.pdf
 ```
 
@@ -240,19 +240,22 @@ cd your_project/figures && python nature_style.py     # self-test, writes demo f
 ```
 
 ```python
-from nature_style import panel, apply_style, landed_report, save_all, clean_axes, panel_letter
+from nature_style import (new_figure, clean_axes, shared_legend,
+                          label_panels, save_all)
 
-p = panel(placed_mm=60, aspect=0.8)      # where this panel LANDS, not how big to draw it
-apply_style(p)
-fig, ax = plt.subplots(figsize=p.figsize)
+fig, spec = new_figure("double", height_mm=72)   # exact 180 x 72 mm 1:1 canvas
+gs = fig.add_gridspec(2, 2, height_ratios=[1.0, 0.14], width_ratios=[1.55, 1.0])
+ax_a = fig.add_subplot(gs[0, 0])
+ax_b = fig.add_subplot(gs[0, 1])
+ax_leg = fig.add_subplot(gs[1, :])
 ...
-clean_axes(ax)
-panel_letter(ax, 'a')
-landed_report(fig, p)                    # measure the landed type before exporting
-save_all('fig1_a_timeseries', fig)       # writes pdf/ svg/ png/ together
+clean_axes(ax_a); clean_axes(ax_b)
+shared_legend(fig, ax=ax_leg, ncol=3)            # dedicated legend slot, zero overlap
+label_panels(fig, [ax_a, ax_b])                  # physically aligned a, b across panels
+save_all("fig1", fig, spec=spec)                 # writes pdf/ svg/ png/ + runs PDF audit
 ```
 
-The load-bearing idea: **fix type size by what it measures on the printed page, not by how big the script happens to draw it.** A real main figure is 10–25 panels placed at different widths, so there is no single `figsize` to use. What is invariant is the arithmetic — `landed_pt = drawn_pt × (placed_mm / drawn_mm)`. `panel()` does it; `landed_report()` verifies it against the actual text objects in the figure, which is where out-of-spec type always hides.
+The load-bearing idea: **build 1:1 at the exact final printed width (88 or 180 mm) with one unified typography scale across the whole figure.** The default `journal` preset (7.0 pt annotations, 6.5 pt axes/ticks/legends, 8.5 pt bold panel letters) lands strictly inside Nature's 5–7 pt artwork guide; `save_all()` disables blind `bbox_inches='tight'` width drift by default and runs `audit_figure()` to verify the exported PDF `/MediaBox` width, font bounds, and cross-panel typographic uniformity.
 
 ## 💡 The short version
 

@@ -367,8 +367,9 @@ nature_chord <- function(cfg = chord_config) {
 # Companion legend
 #
 # The ribbon categories cannot be read off the diagram: a chord has no axis and
-# circlize draws no legend. Export one as its own file and place it at
-# assembly, the same way nature_style::export_legend does for a Python panel.
+# circlize draws no legend. Because chord diagrams are rendered in R (a
+# cross-tool exception to the default single-script Python pipeline), this
+# helper writes a matching vector legend PDF to pair with the chord.
 # --------------------------------------------------------------------------
 
 chord_legend <- function(items, output = "chord_legend", width_mm = 30,

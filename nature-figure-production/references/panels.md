@@ -59,10 +59,10 @@ checks, in the order they check them:
 3. **The order is fixed and shared.** Categories keep one order across every
    panel of a grid and across the paper. A grid whose panels each sort
    themselves cannot be read across, which is the only reason to draw a grid.
-4. **Data-derived text is in the script; everything else is not.** `R²`, `n`,
-   a bar-top value and a fitted slope all move when the data moves, so they
-   belong in code (`stat_box`). Callouts, arrows and prose do not, and are
-   added at assembly (SKILL.md Step 4).
+4. **In-script text is concise and data-derived, never prose.** `R²`, `n`,
+   bar-top totals, fitted slopes, selective direct labels and panel letters all
+   live in the script (`stat_box`, `label_panels`) while remaining editable
+   vector text; explanatory prose belongs in the caption (`SKILL.md` Step 4).
 
 ---
 
@@ -75,7 +75,7 @@ quartiles.
 
 ```python
 from nature_panels import violin_box
-summaries = violin_box(ax, [g1, g2, g3], colors=RAMP, spec=p,
+summaries = violin_box(ax, [g1, g2, g3], colors=RAMP,
                        labels=["Low", "Mid", "High"], show_n=True)
 ```
 
@@ -112,7 +112,7 @@ to read and a ridgeline or a small-multiple grid is the better form.
 
 ```python
 from nature_panels import forest
-forest(ax, names, beta, ci_lo, ci_hi, spec=p, order=CANONICAL_ORDER)
+forest(ax, names, beta, ci_lo, ci_hi, order=CANONICAL_ORDER)
 ```
 
 **Pass interval bounds, not error distances.** `matplotlib`'s `xerr` wants
@@ -183,7 +183,7 @@ from nature_panels import stacked_bars
 totals = stacked_bars(ax, x, {"Renewable": r, "Storage": s, "Conventional": c},
                       colors=[COST[k] for k in ("Renewable", "Storage",
                                                 "Conventional")],
-                      spec=p, value_labels=lambda v: f"${v/1000:.1f}k")
+                      value_labels=lambda v: f"${v/1000:.1f}k")
 ```
 
 **Draw the total as its own mark.** In a stack the total exists only as the top
@@ -217,7 +217,7 @@ them. `value_labels=` adds the labels and the headroom together.
 
 ```python
 from nature_panels import grouped_bars
-grouped_bars(ax, x, {"Baseline": a, "Treated": b}, ci=bounds, spec=p)
+grouped_bars(ax, x, {"Baseline": a, "Treated": b}, ci=bounds)
 ```
 
 The dodge arithmetic is the part rewritten per figure and got slightly wrong:
@@ -237,7 +237,7 @@ for the same reason as §3.
 
 ```python
 from nature_panels import fit_line
-st = fit_line(ax, x, y, spec=p)      # -> slope, intercept, r2, p, n, se_slope
+st = fit_line(ax, x, y)      # -> slope, intercept, r2, p, n, se_slope
 ```
 
 **The band stops where the data stops.** A ribbon continuing past the observed
@@ -270,7 +270,7 @@ where the mass lies is hidden under overplotting.
 
 ```python
 from nature_panels import density_field
-mesh, counts, extent = density_field(ax, x, y, spec=p, cmap="Blues", log=True)
+mesh, counts, extent = density_field(ax, x, y, cmap="Blues", log=True)
 cb = fig.colorbar(mesh, ax=ax); cb.set_label("Count")
 ```
 
@@ -344,8 +344,7 @@ not.
 
 ```python
 from nature_panels import matrix_panel
-mesh = matrix_panel(ax, np.corrcoef(X.T), labels=names, spec=p,
-                    triangle="lower")
+mesh = matrix_panel(ax, np.corrcoef(X.T), labels=names, triangle="lower")
 ```
 
 **Centre the colour scale; do not stretch it to the data.** A correlation
@@ -392,10 +391,13 @@ the total in the caption: "of 1,043 units, the 218 that changed class".
 **Hairline white between links**, matching the stacked-bar rule in §5 — flows
 of similar colour otherwise merge into one ribbon.
 
-**Export SVG or PDF, never PNG**, and **draw the legend separately in
-matplotlib** as patches, then place it at assembly. Plotly cannot produce a
-house-style frameless legend at a landed type size, and this is exactly the
-standalone-legend workflow of SKILL.md Step 5.
+**Export SVG or PDF, never PNG.** Because Plotly / R Sankey diagrams use a
+different rendering engine from matplotlib, this is one of the legitimate
+**cross-tool exceptions** (`workflow.md` §9): export the Sankey at its exact
+target width in mm (with matching 6.5 pt Arial labels) and combine with any
+companion matplotlib panels or legend in Illustrator/PowerPoint — or draw simple
+3-stage ribbons directly in matplotlib with `PathPatch` Bezier curves to stay in
+one 1:1 script.
 
 Readability ceiling is the same as for chords: about 10–15 nodes per stage and
 three stages. Past that, aggregate or switch to a transition matrix (§10).
@@ -421,8 +423,8 @@ assumes a full rectangle; `tidy_grid` handles the ragged case.
 does it.
 
 **One shared legend and one shared axis label**, placed with `fig.supylabel`
-or exported standalone (`export_legend`). Per-panel legends in a grid of
-twelve repeat the same six entries twelve times.
+and `shared_legend(fig, ax=ax_leg)` in a dedicated bottom/top `GridSpec` slot.
+Per-panel legends in a grid of twelve repeat the same six entries twelve times.
 
 **Every panel shares limits unless the point is that they differ.** Free axes
 in a small-multiple grid make every panel look the same shape, which is the
@@ -446,7 +448,7 @@ the recipe-specific ones.
 - [ ] No significance asterisks (§4)
 - [ ] Colour bar present on any panel where colour carries a continuous value
 - [ ] Units in the axis label; tick values in 0.1–999 (`auto_unit`)
-- [ ] In-script text is data-derived only; callouts deferred to assembly
+- [ ] In-script text is concise, data-derived or selective direct labels (no prose)
 - [ ] Scatter above ~5,000 points rasterised or replaced by a density panel
 - [ ] Any clipping, subsampling or filtering stated in the caption
 - [ ] Violin: whiskers are Tukey, not extrema; groups below n ≈ 20 not violined

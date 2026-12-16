@@ -2,61 +2,66 @@
 # SPDX-License-Identifier: MIT
 
 """
-nature_style.py -- drop-in style module for Nature-branded journal figures.
+nature_style.py -- 1:1 composite-figure style module for Nature-family journals.
 
 Usage
 -----
-    from nature_style import (apply_style, panel, landed_report, save_all,
-                              export_legend, SINGLE_COL, DOUBLE_COL,
-                              ACADEMIC, SEMANTIC_EXAMPLE, lighten, darken,
-                              panel_letter, clean_axes,
+    from nature_style import (new_figure, clean_axes, label_panels,
+                              shared_legend, reference_line, save_all,
+                              ACADEMIC, SEMANTIC_EXAMPLE,
                               DIVERGING, diverging_cmap, palette_report)
 
-    p = panel(placed_mm=60, aspect=0.8)   # where it sits in the final figure
-    apply_style(p)
-    fig, ax = plt.subplots(figsize=p.figsize)
+    fig, spec = new_figure("double", height_mm=68)     # exact 180 x 68 mm, 1:1
+    gs = fig.add_gridspec(2, 2, height_ratios=[1, 0.14], width_ratios=[1.5, 1])
+    ax_a = fig.add_subplot(gs[0, 0])
+    ax_b = fig.add_subplot(gs[0, 1])
+    ax_leg = fig.add_subplot(gs[1, :])
     ...
-    clean_axes(ax)
-    panel_letter(ax, 'a')
-    landed_report(fig, p)                 # measure before you export
-    save_all('fig1_a_timeseries', fig)
+    clean_axes(ax_a); clean_axes(ax_b)
+    shared_legend(fig, ax=ax_leg, ncol=3)
+    label_panels(fig, [ax_a, ax_b])                    # aligned physical a, b
+    save_all("fig1", fig, spec=spec)                   # pdf/ svg/ png/ + audit
 
 Design rules encoded here
 -------------------------
-* Type size is expressed as LANDED points -- what the reader measures on the
-  printed page -- and derived from where the panel will be PLACED, not from how
-  big the script happens to draw it. panel() does the arithmetic;
-  landed_report() verifies it against the real Text artists. House target is
-  9-10.5 pt body; the artwork guide's 5-7 pt window is kept in JOURNAL_WINDOW
-  and reported, not enforced. See the comment above LANDED_MIN for why.
-* Everything geometric (rules, ticks, markers) scales with type, so a panel
-  shrunk at assembly keeps its intended weight.
-* pdf.fonttype = 42 keeps text editable, as the journal artwork guide requires.
-* Mathtext font is forced to Arial so `$^{-1}$` matches the surrounding label.
-* save_all writes PDF (journal + assembly), SVG (vector editing), PNG (preview).
-* The palette gallery is a set of worked starting points, not a requirement.
-  Pick one diverging ramp, one sequential ramp and one qualitative set per
-  paper. palette_report() checks a palette in CIE L* before it propagates
-  through twenty figures; references/palettes.md has the reasoning.
+* Figures are built 1:1 at their exact final printed width (88 mm single column
+  or 180 mm double column). There is no `draw_scale` conversion and no separate
+  panel/legend assembly step for standard quantitative figures.
+* One unified typography hierarchy governs the entire composite figure: every
+  subplot shares the same tick, axis-label and legend size so panels never look
+  pasted together. The default 'journal' preset sits strictly inside Nature's
+  5-7 pt artwork window (body 7.0 pt, axis/tick/legend 6.5 pt, bold panel
+  letters 8.5 pt); 'readable' offers 8.5 / 8.0 / 9.5 pt for talks or sparse
+  single-column figures.
+* Panel letters use physical mm offsets (and row/column alignment across the
+  whole figure) rather than `transAxes` fractions, which drift whenever sibling
+  panels have different widths or heights.
+* `save_all()` preserves the exact 1:1 canvas (`bbox_inches=None` by default)
+  and runs `audit_figure()` against the exported PDF to catch silent width
+  drift, cross-panel font inconsistency, out-of-range type, and >50 MB files.
+* `pdf.fonttype = 42` and `svg.fonttype = 'none'` keep all text editable, and
+  mathtext is forced to Arial so `$^{-1}$` matches the surrounding label.
 
 Nothing here depends on a specific project or discipline.
 """
 
 from __future__ import annotations
 
-import os
+import re
+import warnings
 from pathlib import Path
 
 import matplotlib as mpl
 import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 import matplotlib.ticker as ticker
+from matplotlib.transforms import ScaledTranslation
 
 __all__ = [
     "MM", "SINGLE_COL", "DOUBLE_COL", "SINGLE_COL_OTHER", "DOUBLE_COL_OTHER",
-    "TRIPLE_COL_OTHER", "MAX_H",
-    "FS_BODY", "FS_TICK", "FS_PANEL", "body_pt_for",
-    "LANDED_MIN", "LANDED_MAX", "LANDED_TOLERATED", "JOURNAL_WINDOW",
+    "TRIPLE_COL_OTHER", "COLUMN_MM", "MAX_H",
+    "JOURNAL_WINDOW", "FONT_MIN", "FONT_MAX", "LETTER_MAX",
+    "STYLE_PRESETS", "FS_BODY", "FS_TICK", "FS_PANEL",
     "ACADEMIC", "SEMANTIC_EXAMPLE", "COLOR_SIM", "COLOR_REAL", "COLOR_BASELINE",
     "GREY", "CMAP",
     "DIVERGING", "MONTHS", "DIVERGING_WARM", "DIVERGING_GAP",
@@ -65,10 +70,12 @@ __all__ = [
     "NPG", "AAAS", "NEJM", "JAMA", "QUALITATIVE_LARGE",
     "CONTRAST", "BAND", "TWO_FACTOR", "REGION_FILL", "REGION_MARK", "ZONE",
     "diverging_cmap", "lightness", "palette_report",
-    "apply_style", "panel", "landed_report", "clean_axes", "panel_letter",
+    "FigureSpec", "figure_spec", "apply_style", "new_figure",
+    "pdf_size_mm", "audit_figure",
+    "clean_axes", "panel_letter", "label_panels", "shared_legend",
     "share_outer_labels", "reference_line", "percent_axis", "sci_axis",
     "lighten", "darken", "shade_ramp",
-    "save_all", "export_legend", "set_outdir",
+    "save_all", "set_outdir",
 ]
 
 # --------------------------------------------------------------------------
@@ -85,7 +92,15 @@ SINGLE_COL_OTHER = 58 * MM
 DOUBLE_COL_OTHER = 121 * MM
 TRIPLE_COL_OTHER = 185 * MM
 
-# Maximum figure height, keyed by caption length. MAX_H[caption_words][columns]
+COLUMN_MM = {
+    "single": 88.0,
+    "double": 180.0,
+    "single_other": 58.0,
+    "double_other": 121.0,
+    "triple_other": 185.0,
+}
+
+# Maximum figure height in inches, keyed by caption length. MAX_H[words][col]
 MAX_H = {
     300: {"single": 130 * MM, "double": 185 * MM},
     150: {"single": 180 * MM, "double": 210 * MM},
@@ -93,69 +108,33 @@ MAX_H = {
 }
 
 # --------------------------------------------------------------------------
-# Type sizes
+# Type sizes (1:1 printed points, uniform across the entire composite figure)
 #
-# There are TWO different numbers and confusing them is the most common
-# figure-production error:
+# In a multi-panel journal figure, every subplot shares ONE typography scale:
+# tick labels, axis labels and legend text are all the same size across panels,
+# in-plot annotations sit 0.5 pt higher when needed, and bold lowercase panel
+# letters sit above body type.
 #
-#   LANDED pt  -- what the reader measures on the printed page. This is what
-#                 the journal constrains.
-#   DRAWN pt   -- what you type into the script. Equals landed pt only if the
-#                 panel is placed at exactly the width it was drawn at.
-#
-#       landed_pt = drawn_pt * (placed_width_mm / drawn_width_mm)
-#
-# A real main figure is 10-25 panels assembled in a vector tool, and almost
-# every panel is SHRUNK on the way in -- you draw a scatter at a comfortable
-# 110 mm and it ends up occupying 55 mm of a 180 mm figure. A script that
-# hard-codes 7 pt therefore lands at 3.5 pt and is rejected. So the number to
-# fix is the LANDED size, and the drawn size is derived from the placement.
-#
-# The landed target is a RANGE, not a constant, and it depends on how wide the
-# panel actually is. Type does not scale linearly with panel size: 6 pt reads
-# comfortably across a 180 mm panel but looks microscopic inside a 45 mm inset,
-# where the reader's eye is comparing it against a much smaller frame. Small
-# panels want proportionally LARGER type. See body_pt_for().
+# The official Nature artwork guide asks for 5-7 pt at final printed size (with
+# ~8 pt bold for panel letters). At 1:1 on an 88 mm or 180 mm canvas, the
+# 'journal' preset lands squarely inside that window without crowding dense
+# multi-panel grids. Switch to preset='readable' for talks, preprints, or
+# spacious single-column figures.
 # --------------------------------------------------------------------------
 
-# The official Nature artwork guide asks for 5-7 pt as landed on the page. That
-# window is kept here as a documented fact, and landed_report still says when a
-# figure sits outside it -- but it is NOT the house target.
-#
-# Reason: 5-7 pt is a floor-level legibility spec written for print, and figures
-# built to the letter of it read as cramped on screen, in talks, and in the PDFs
-# people actually skim. Accepted figures routinely run larger, landing around
-# 9-12 pt. Art editors
-# reset house style at production anyway, so the practical cost of being over the
-# guide is close to zero, and the practical cost of being at the floor is a figure
-# nobody can read without zooming.
-JOURNAL_WINDOW = (5.0, 7.0)   # what the artwork guide asks for; reported, not enforced
+JOURNAL_WINDOW = (5.0, 7.0)   # official Nature artwork guide window (non-letter)
+FONT_MIN = 5.0                # hard floor -- below this is a real reject
+FONT_MAX = 10.0               # hard ceiling for non-letter text
+LETTER_MAX = 10.5             # hard ceiling for bold panel letters
 
-LANDED_MIN = 5.0         # hard floor -- below this is a real reject
-LANDED_MAX = 10.5        # house target ceiling (largest default body below)
-LANDED_TOLERATED = 12.0  # absolute ceiling; above this is a real failure
+STYLE_PRESETS = {
+    "journal":  {"body": 7.0, "tick": 6.5, "letter": 8.5},
+    "readable": {"body": 8.5, "tick": 8.0, "letter": 9.5},
+}
 
-# Default LANDED body size by placed panel width. Biased upward for narrow
-# panels. Widths in mm, sizes in points.
-BODY_PT_BY_WIDTH = [
-    (160, 9.0),    # full double-column panel
-    (100, 9.5),    # half to two-thirds of a double-column figure
-    (60,  10.0),   # single column, or one of three across
-    (0,   10.5),   # inset / small multiple
-]
-
-
-def body_pt_for(placed_mm: float) -> float:
-    """Default LANDED body size for a panel of this placed width."""
-    for w, pt in BODY_PT_BY_WIDTH:
-        if placed_mm >= w:
-            return pt
-    return BODY_PT_BY_WIDTH[-1][1]
-
-
-FS_BODY = 9.5    # landed: axis labels, annotations (default; see body_pt_for)
-FS_TICK = 9.0    # landed: tick labels, legend text
-FS_PANEL = 11.0  # landed: panel letters (bold)
+FS_BODY = STYLE_PRESETS["journal"]["body"]      # in-plot annotations, stat boxes
+FS_TICK = STYLE_PRESETS["journal"]["tick"]      # axis labels, tick labels, legends
+FS_PANEL = STYLE_PRESETS["journal"]["letter"]   # bold panel letters (a, b, c)
 
 # --------------------------------------------------------------------------
 # Colour
@@ -217,63 +196,28 @@ CMAP = {
 # paper and use those three everywhere, supplement included.
 # --------------------------------------------------------------------------
 
-# Diverging: signed quantities, anomalies, residuals, differences from a
-# baseline. Blue-red is the colour-blind-safe diverging axis.
-#
-# The visually neutral stop is index 7 of 13, so it lands at 7/12 = 0.583 with
-# evenly spaced stops -- use diverging_cmap() below, or TwoSlopeNorm, to put
-# zero at the pale colour. The navy end is also ~17 L* darker than the brick
-# end, so negatives read heavier; use DIVERGING_WARM when the two directions
-# must carry equal weight.
 DIVERGING = [
     "#012A61", "#015696", "#0B75B3", "#4596CD", "#89CAEA", "#BBE6FA",
     "#E2F4FE", "#F1EEED", "#FCCDC9", "#EE9D9F", "#DE6A69", "#C84747",
     "#982B2D",
 ]
 
-# Twelve steps of the same family, for months: cold months blue, warm months
-# red, so the colour restates a variable the reader already holds. Not cyclic --
-# December and January sit at opposite ends.
 MONTHS = DIVERGING[:12]
 
-# Diverging with a cream midpoint and balanced ends (L* 18.0 vs 24.2). Better
-# than DIVERGING for filled areas, where a near-white middle reads as missing
-# data against the page.
 DIVERGING_WARM = ["#012f48", "#669aba", "#fbf0d9", "#be1420", "#7a0101"]
 
-# Asymmetric diverging: six stops on the failing side, two on the succeeding
-# side, for when one tail is the finding and the other is only context. Say so
-# in the caption -- an unannounced non-linear colour scale is an integrity issue.
 DIVERGING_GAP = ["#d73221", "#e35235", "#e48070", "#fcb777", "#fde699",
                  "#fef4ae", "#d2edf2", "#6491c1"]
 
-# Sequential, single hue: lightness is monotone, so these survive greyscale and
-# every form of colour-vision deficiency unmodified. Give each physical quantity
-# its own hue and vary lightness within it, rather than mixing them into one ramp.
 SEQ_BLUE = ["#c6dbef", "#6baed6", "#2171b5", "#084594"]
 SEQ_GREEN = ["#c7e9c0", "#74c476", "#238b45", "#005a32"]
 SEQ_RED = ["#fff5f0", "#fcbba1", "#fc9272", "#ef3b2c", "#99000d"]
-
-# Muted sequential for the SECOND colour-coded layer of a panel whose main layer
-# already uses a diverging ramp. Far enough from both blue-red ends to not be
-# confused with them, quiet enough not to compete.
 SEQ_TEAL = ["#ffffff", "#cfe3e3", "#9fc8c8", "#5fa3a3", "#2f7a7a"]
 
-# Ordered classes: the ramp does the legend's job -- the reader can rank the
-# classes without reading their names. Six-class slice of the DIVERGING family,
-# for a two-threshold partition (see nature_quadrant.partition_legend).
-# Caveat: the two middle classes are only 8.4 L* apart. Dual-encode them if the
-# argument turns on telling them apart.
 CLASSES6 = ["#012A61", "#0B75B3", "#89CAEA", "#F0D2D2", "#DC5654", "#982B2D"]
 
-# Ordinal scenarios/horizons in one hue: darker = later/stronger/more. Costs one
-# hue, not three. shade_ramp() generalises this to any base colour.
 SCENARIO = {"2030": "#9ecae1", "2040": "#4292c6", "2050": "#08519c"}
 
-# Qualitative sets reverse-engineered from major journal house styles. Pick ONE
-# per paper and cycle it in order -- entries 0 and 1 are the strongest contrast
-# pair, so a two-series panel gets the best separation for free. ACADEMIC above
-# is NPG[:6] and stays the default cycler.
 NPG = ["#E64B35", "#4DBBD5", "#00A087", "#3C5488", "#F39B7F",
        "#8491B4", "#91D1C2", "#DC0000", "#7E6148", "#B09C85"]
 AAAS = ["#3B4992", "#EE0000", "#008B45", "#631879", "#008280",
@@ -283,12 +227,8 @@ NEJM = ["#BC3C29", "#0072B5", "#E18727", "#20854E", "#7876B1",
 JAMA = ["#374E55", "#DF8F44", "#00A1D5", "#B24745", "#79AF97",
         "#6A6599", "#80796B"]
 
-# Concatenated, ~35 distinguishable colours. Legitimate ONLY where colour is an
-# identity lookup ("where is Japan") and never a comparison ("is orange bigger").
 QUALITATIVE_LARGE = NPG + AAAS + NEJM + JAMA
 
-# Two-colour contrasts, all drawn from the ends of DIVERGING so a paper has one
-# colour system rather than five.
 CONTRAST = {
     "positive": "#0B75B3", "negative": "#982B2D",
     "above": "#0B75B3", "below": "#DE6A69",
@@ -296,22 +236,13 @@ CONTRAST = {
     "significant": "#982B2D", "not_significant": "#0B75B3",
 }
 
-# Green-amber-red threshold bands. Instantly readable and NOT colour-blind safe:
-# use only where the class is also carried by text or position.
 BAND = ["#009988", "#DD8452", "#C44E52"]
 
-# Two crossed binary factors: hue carries one, lightness the other, so a reader
-# decomposes the legend instead of memorising it. Pairs are ~36 L* apart, so the
-# lightness factor alone survives greyscale.
 TWO_FACTOR = ["#FDAE61", "#BD0026", "#ABD9E9", "#2C7BB6"]
 
-# Region plots: a fill and a mark per region. Fills sit within 8 L* of each
-# other, so no region looks more important than another; each mark is the same
-# hue at higher saturation, clearing its own fill by 15-35 L*.
 REGION_FILL = {"Q1": "#d5e8f1", "Q2": "#a9d9bb", "Q3": "#f6dfd6", "Q4": "#cfcce3"}
 REGION_MARK = {"Q1": "#4a9cc7", "Q2": "#5ab87a", "Q3": "#c07060", "Q4": "#8a85b0"}
 
-# Background bands for logical partitions; draw at alpha 0.10-0.20, zorder 0.
 ZONE = {"low": "#ABD3A0", "mid": "#FBEA2E", "high": "#EC3E31"}
 
 
@@ -322,15 +253,6 @@ def diverging_cmap(colors=None, neutral=None, name="diverging", n=256):
     evenly, which puts the pale middle at index/(len-1) -- not at 0.5 unless the
     list happens to be odd and symmetric. That silently decouples the visual
     centre from zero. This pins it.
-
-    colors  ramp, neutral in the middle (default: DIVERGING)
-    neutral index of the neutral stop (default: the least saturated colour)
-
-    The default picks the LEAST SATURATED stop, not the lightest. On a ramp
-    whose two arms are unequally long the palest colour is often still visibly
-    tinted -- DIVERGING's lightest stop is a pale blue, one place before the
-    achromatic one -- and "no signal" is where the hue vanishes, not where the
-    lightness peaks.
     """
     colors = list(colors if colors is not None else DIVERGING)
     if neutral is None:
@@ -349,12 +271,7 @@ def diverging_cmap(colors=None, neutral=None, name="diverging", n=256):
 
 
 def lightness(color):
-    """Approximate CIE L* (0 black, 100 white) of any matplotlib colour.
-
-    Lightness -- not hue -- decides whether a palette survives greyscale
-    printing and colour-vision deficiency. Categories that must be told apart
-    want more than ~10 points between them.
-    """
+    """Approximate CIE L* (0 black, 100 white) of any matplotlib colour."""
     def lin(c):
         return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
     r, g, b = (lin(c) for c in mcolors.to_rgb(color)[:3])
@@ -363,32 +280,7 @@ def lightness(color):
 
 
 def palette_report(colors, labels=None, min_gap=10.0, ordered=False, name=""):
-    """Print the L* of a palette and find pairs that collide in greyscale.
-
-    Run this before a palette propagates through twenty figures. Returns the
-    list of (entry, entry, gap) pairs closer than min_gap.
-
-    ordered=True for a ramp read as DISCRETE ranked classes -- an ordinal class
-    ramp, a binned choropleth, a scenario ladder. Only CONSECUTIVE steps are
-    checked,
-    because that is the pair a reader has to separate. A diverging ramp is
-    deliberately non-monotone in lightness -- its two arms mirror each other, so
-    a mid-blue and a mid-red necessarily share a grey value and direction is
-    carried by hue. Flagging those would be flagging the design. Consecutive
-    steps that collide are a real defect: the ramp claims an order the reader
-    cannot see. Fix by re-spacing the stops.
-
-    Do NOT run this check on a stop list destined for LinearSegmentedColormap.
-    There the stops are interpolation control points, not classes a reader ever
-    separates, and closely spaced neighbours near the neutral are exactly what
-    makes the ramp smooth -- DIVERGING has three such pairs by design.
-
-    ordered=False (default) for a qualitative set, where the entries encode
-    unrelated categories and every pair is checked. Close lightness is EXPECTED
-    there, because six distinguishable hues cannot also be six distinguishable
-    greys; the fix is to dual-encode (linestyle, marker, hatch), not to re-pick
-    the colours.
-    """
+    """Print the L* of a palette and find pairs that collide in greyscale."""
     items = list(colors.items()) if isinstance(colors, dict) else list(
         zip(labels or [str(i) for i in range(len(colors))], colors))
     header = f"palette_report: {name}" if name else "palette_report"
@@ -420,55 +312,137 @@ def palette_report(colors, labels=None, min_gap=10.0, ordered=False, name=""):
               f"so colour is never the only channel.")
     return close
 
+
 # --------------------------------------------------------------------------
-# Global style
+# 1:1 Figure canvas & global style
 # --------------------------------------------------------------------------
 
 
-def apply_style(spec=None, body: float = None, tick: float = None,
-                scale: float = None, tick_direction: str = "out",
-                serif: bool = False, label: float = None) -> None:
-    """Install the journal rcParams. Call once at the top of every script.
+def _max_height_mm(width_mm: float, caption_words: int = 300) -> float:
+    """Nature height ceiling (mm) for this column width and caption length."""
+    col = "single" if width_mm <= 105 else "double"
+    bucket = 300 if caption_words >= 200 else (150 if caption_words >= 80 else 50)
+    return MAX_H[bucket][col] / MM
+
+
+class FigureSpec:
+    """Physical 1:1 canvas and typography contract for a complete figure.
+
+    Attributes
+    ----------
+    width_mm, height_mm : exact final figure dimensions in mm.
+    figsize : (width_in, height_in) handed straight to plt.figure().
+    preset : 'journal' (7/6.5/8.5 pt) or 'readable' (8.5/8/9.5 pt).
+    body, tick, letter : final printed point sizes, uniform across all panels.
+    caption_words : expected caption length, used to check height ceilings.
+    """
+
+    __slots__ = ("width_mm", "height_mm", "figsize", "preset",
+                 "body", "tick", "letter", "caption_words")
+
+    def __init__(self, width_mm: float, height_mm: float, preset: str,
+                 body: float, tick: float, letter: float,
+                 caption_words: int = 300):
+        self.width_mm = float(width_mm)
+        self.height_mm = float(height_mm)
+        self.figsize = (self.width_mm * MM, self.height_mm * MM)
+        self.preset = preset
+        self.body = float(body)
+        self.tick = float(tick)
+        self.letter = float(letter)
+        self.caption_words = int(caption_words)
+
+    @property
+    def max_height_mm(self) -> float:
+        return _max_height_mm(self.width_mm, self.caption_words)
+
+    def __repr__(self):
+        return (f"FigureSpec({self.width_mm:.0f}x{self.height_mm:.0f} mm, "
+                f"preset={self.preset!r}, "
+                f"body/tick/letter={self.body:g}/{self.tick:g}/{self.letter:g} pt)")
+
+
+def figure_spec(width="double", height_mm: float = None, aspect: float = 0.65,
+                preset: str = "journal", body: float = None, tick: float = None,
+                letter: float = None, caption_words: int = 300) -> FigureSpec:
+    """Create the 1:1 canvas contract for a complete publication figure.
 
     Parameters
     ----------
-    spec : a Panel from panel(). Supplies body/tick sizes and the draw scale in
-        one argument -- the normal way to call this. `apply_style(p)`.
-    body, tick : LANDED point sizes, if you are not using a Panel. `body` is
-        the in-plot annotation size; `tick` covers tick labels, axis labels and
-        legend text, which are deliberately all the same.
-    label : LANDED axis-label size. Defaults to `tick`, i.e. axis labels match
-        their own tick labels and the legend. Raise it only if a panel is
-        placed so small that its labels vanish.
-    scale : draw-scale multiplier, if you are not using a Panel. Multiplies
-        every type size, line width, tick length and marker size together, so
-        the panel looks identical once shrunk back to its placed width.
-    tick_direction : 'out' or 'in'. Free choice, but must be identical across
-        every figure in the paper.
-    serif : set True only if the manuscript body text is serif and the target
-        journal expects matching figure type.
+    width : 'single' (88 mm), 'double' (180 mm), another key in COLUMN_MM, or
+        an explicit width in mm.
+    height_mm : final height in mm. Defaults to width_mm * aspect.
+    aspect : height / width ratio, used only when height_mm is None.
+    preset : 'journal' (default: 7.0/6.5/8.5 pt, inside Nature's 5-7 pt guide)
+        or 'readable' (8.5/8.0/9.5 pt, for talks or spacious single-column plots).
+    body, tick, letter : optional point-size overrides (final printed pt).
+    caption_words : expected caption length, checked against Nature's height cap.
     """
-    letter = FS_PANEL
+    if isinstance(width, str):
+        if width not in COLUMN_MM:
+            raise ValueError(f"unknown width {width!r}; use {sorted(COLUMN_MM)} "
+                             "or a number in mm")
+        width_mm = COLUMN_MM[width]
+    else:
+        width_mm = float(width)
+
+    if height_mm is None:
+        height_mm = width_mm * aspect
+    height_mm = float(height_mm)
+
+    if preset not in STYLE_PRESETS:
+        raise ValueError(f"unknown preset {preset!r}; use {sorted(STYLE_PRESETS)}")
+    p = STYLE_PRESETS[preset]
+    b = p["body"] if body is None else float(body)
+    t = p["tick"] if tick is None else float(tick)
+    lt = p["letter"] if letter is None else float(letter)
+
+    spec = FigureSpec(width_mm, height_mm, preset, b, t, lt, caption_words)
+    if spec.height_mm > spec.max_height_mm:
+        warnings.warn(
+            f"Figure height {spec.height_mm:.0f} mm exceeds the ~{spec.max_height_mm:.0f} mm "
+            f"ceiling for a {spec.width_mm:.0f} mm figure with a ~{caption_words}-word caption.",
+            stacklevel=2,
+        )
+    return spec
+
+
+def apply_style(spec: FigureSpec = None, preset: str = "journal",
+                body: float = None, tick: float = None, letter: float = None,
+                label: float = None, tick_direction: str = "out",
+                serif: bool = False) -> None:
+    """Install the 1:1 journal rcParams. Call once at the top of every script.
+
+    Parameters
+    ----------
+    spec : a FigureSpec from figure_spec(). Supplies body/tick/letter sizes.
+    preset : 'journal' (default) or 'readable', ignored when spec is given.
+    body, tick, letter : final printed point sizes. `body` is for in-plot
+        annotations; `tick` covers tick labels, axis labels and legend text,
+        which are deliberately the same size across the whole figure.
+    label : optional override for axes.labelsize (defaults to `tick`).
+    tick_direction : 'out' or 'in', held identical across every figure in the paper.
+    serif : set True only if the target journal expects serif figure type.
+    """
     if spec is not None:
         body = spec.body if body is None else body
         tick = spec.tick if tick is None else tick
-        scale = spec.draw_scale if scale is None else scale
-        letter = spec.letter
-    body = FS_BODY if body is None else body
-    tick = FS_TICK if tick is None else tick
-    scale = 1.0 if scale is None else scale
-    # Axis labels, tick labels and legend text are ONE size. An axis label set
-    # larger than its own ticks reads as a heading for the panel, which is the
-    # job the caption already does; and a legend at a size of its own makes a
-    # multi-panel figure look assembled from parts. `body` stays available for
-    # in-plot annotations, which do want to be a step up.
+        letter = spec.letter if letter is None else letter
+    else:
+        if preset not in STYLE_PRESETS:
+            raise ValueError(f"unknown preset {preset!r}; use {sorted(STYLE_PRESETS)}")
+        p = STYLE_PRESETS[preset]
+        body = p["body"] if body is None else body
+        tick = p["tick"] if tick is None else tick
+        letter = p["letter"] if letter is None else letter
+
+    # Axis labels, tick labels and legend text share one size across the whole
+    # composite figure. An axis label larger than its ticks reads as a panel
+    # heading, and mixed sizes across subplots make the figure look spliced.
     label = tick if label is None else label
 
     family = "serif" if serif else "sans-serif"
     face = "Times New Roman" if serif else "Arial"
-    body = body * scale
-    tick = tick * scale
-    label = label * scale
 
     mpl.rcParams.update({
         # --- typography -------------------------------------------------
@@ -481,8 +455,8 @@ def apply_style(spec=None, body: float = None, tick: float = None,
         "xtick.labelsize": tick,
         "ytick.labelsize": tick,
         "legend.fontsize": tick,
-        # panel_letter() reads this; it is the letter size, not a real title
-        "figure.titlesize": letter * scale,
+        # panel_letter() and label_panels() read this for bold a, b, c
+        "figure.titlesize": letter,
 
         # mathtext must match the body face, or $^{-1}$ renders in DejaVu
         "mathtext.fontset": "custom",
@@ -492,39 +466,39 @@ def apply_style(spec=None, body: float = None, tick: float = None,
         "mathtext.default": "regular",
         "axes.unicode_minus": False,
 
-        # --- geometry (scales with type, or line weights break on shrink) --
-        "axes.linewidth": 0.6 * scale,
-        "lines.linewidth": 1.0 * scale,
-        "lines.markersize": 3.0 * scale,
-        "patch.linewidth": 0.4 * scale,
-        "xtick.major.width": 0.6 * scale,
-        "ytick.major.width": 0.6 * scale,
-        "xtick.minor.width": 0.4 * scale,
-        "ytick.minor.width": 0.4 * scale,
-        "xtick.major.size": 2.5 * scale,
-        "ytick.major.size": 2.5 * scale,
-        "xtick.minor.size": 1.5 * scale,
-        "ytick.minor.size": 1.5 * scale,
+        # --- geometry (1:1 printed weights) -----------------------------
+        "axes.linewidth": 0.6,
+        "lines.linewidth": 1.0,
+        "lines.markersize": 3.0,
+        "patch.linewidth": 0.4,
+        "xtick.major.width": 0.6,
+        "ytick.major.width": 0.6,
+        "xtick.minor.width": 0.4,
+        "ytick.minor.width": 0.4,
+        "xtick.major.size": 2.5,
+        "ytick.major.size": 2.5,
+        "xtick.minor.size": 1.5,
+        "ytick.minor.size": 1.5,
         "xtick.direction": tick_direction,
         "ytick.direction": tick_direction,
 
         # --- grid & legend ----------------------------------------------
         "axes.grid": False,
         "grid.linestyle": "--",
-        "grid.linewidth": 0.4 * scale,
+        "grid.linewidth": 0.4,
         "grid.alpha": 0.3,
         "legend.frameon": False,
         "legend.handlelength": 1.6,
-        "legend.handletextpad": 0.6,
-        "legend.columnspacing": 2.0,
+        "legend.handletextpad": 0.5,
+        "legend.columnspacing": 1.5,
 
         # --- colour cycle -----------------------------------------------
         "axes.prop_cycle": mpl.cycler(color=ACADEMIC),
 
-        # --- export -----------------------------------------------------
+        # --- export (exact 1:1 canvas; never silently shrink/expand) ----
         "figure.dpi": 300,
         "savefig.dpi": 300,
-        "savefig.bbox": "tight",
+        "savefig.bbox": "standard",
         "savefig.pad_inches": 0.02,
         "savefig.transparent": False,
         "pdf.fonttype": 42,       # TrueType -> text stays editable (REQUIRED)
@@ -533,149 +507,230 @@ def apply_style(spec=None, body: float = None, tick: float = None,
     })
 
 
-class Panel:
-    """The geometry contract for one panel of an assembled figure.
+def _mpl_version_tuple() -> tuple[int, int]:
+    parts = mpl.__version__.split(".")[:2]
+    return int(parts[0]), int(parts[1])
 
-    Attributes
-    ----------
-    placed_mm  : width this panel will occupy in the final assembled figure.
-                 This is the number the reader's ruler sees.
-    drawn_mm   : width the script actually renders at (placed_mm * draw_scale).
-    draw_scale : working-comfort knob only. Because type, rules, ticks and
-                 markers are ALL multiplied by it, the landed result is
-                 identical at any draw_scale. Raise it if you want to eyeball
-                 the PNG without zooming; it changes nothing on the page.
-    body/tick/letter : LANDED point sizes.
-    figsize    : hand straight to plt.subplots(figsize=...).
+
+def new_figure(width="double", height_mm: float = None, aspect: float = 0.65,
+               preset: str = "journal", body: float = None, tick: float = None,
+               letter: float = None, constrained: bool = True,
+               caption_words: int = 300, tick_direction: str = "out",
+               serif: bool = False, **kw):
+    """Create a styled 1:1 matplotlib Figure ready for composite layout.
+
+    Returns ``(fig, spec)``. Uses `constrained_layout` by default so labels,
+    colorbars and GridSpec legend slots stay inside the exact 88 / 180 mm
+    canvas without relying on `bbox_inches='tight'`.
     """
-
-    __slots__ = ("placed_mm", "placed_h_mm", "drawn_mm", "drawn_h_mm",
-                 "draw_scale", "body", "tick", "letter", "figsize")
-
-    def __init__(self, placed_mm, placed_h_mm, draw_scale, body, tick, letter):
-        self.placed_mm = placed_mm
-        self.placed_h_mm = placed_h_mm
-        self.draw_scale = draw_scale
-        self.body, self.tick, self.letter = body, tick, letter
-        self.drawn_mm = placed_mm * draw_scale
-        self.drawn_h_mm = placed_h_mm * draw_scale
-        self.figsize = (self.drawn_mm * MM, self.drawn_h_mm * MM)
-
-    def __repr__(self):
-        return (f"Panel(placed={self.placed_mm:.0f}x{self.placed_h_mm:.0f} mm, "
-                f"drawn={self.drawn_mm:.0f}x{self.drawn_h_mm:.0f} mm, "
-                f"draw_scale={self.draw_scale:g}, "
-                f"landed body/tick/letter = "
-                f"{self.body:g}/{self.tick:g}/{self.letter:g} pt)")
-
-
-def panel(placed_mm: float, height_mm: float = None, aspect: float = 0.75,
-          draw_scale: float = 1.0, body_pt: float = None) -> Panel:
-    """Declare where a panel will sit in the assembled figure, get its figsize.
-
-    This replaces "set figsize to the final size and hard-code 7 pt". That rule
-    is only correct when the figure is a single panel placed at full width. A
-    real main figure is many panels placed at many different widths, and the
-    type size has to be derived from the placement, per panel.
-
-    Usage
-    -----
-        # this panel will occupy 60 mm of a 180 mm three-across figure
-        p = panel(placed_mm=60, aspect=0.8)
-        apply_style(p)
-        fig, ax = plt.subplots(figsize=p.figsize)
-        ...
-        landed_report(fig, p)
-
-    Parameters
-    ----------
-    placed_mm : width the panel occupies in the assembled figure.
-    height_mm : placed height. Defaults to placed_mm * aspect.
-    aspect : height / width, used only when height_mm is None.
-    draw_scale : render this many times larger than placed, for comfort only.
-        Does not affect the landed result -- see Panel.draw_scale.
-    body_pt : override the LANDED body size. Default body_pt_for(placed_mm),
-        which biases narrow panels upward.
-    """
-    if height_mm is None:
-        height_mm = placed_mm * aspect
-    body = body_pt if body_pt is not None else body_pt_for(placed_mm)
-    tick = round(body - 0.5, 2)
-    letter = min(body + 1.5, LANDED_TOLERATED)
-    return Panel(placed_mm, height_mm, draw_scale, body, tick, letter)
-
-
-def landed_report(fig, panel_or_placed_mm, verbose: bool = True):
-    """Measure every text object in `fig` and report its size on the page.
-
-    Walks the actual Text artists rather than trusting rcParams, so it catches
-    hard-coded fontsize= arguments, seaborn overrides, and colorbar labels --
-    which is where out-of-spec type nearly always hides.
-
-    Returns (rows, n_violations); rows are (landed_pt, drawn_pt, count, sample).
-    """
-    from matplotlib.text import Text
-
-    if isinstance(panel_or_placed_mm, Panel):
-        placed_mm = panel_or_placed_mm.placed_mm
-    else:
-        placed_mm = float(panel_or_placed_mm)
-
-    drawn_mm = fig.get_size_inches()[0] / MM
-    shrink = placed_mm / drawn_mm
-
-    buckets = {}
-    for t in fig.findobj(Text):
-        s = t.get_text()
-        if not s or not s.strip():
-            continue
-        drawn_pt = t.get_fontsize()
-        key = round(drawn_pt, 2)
-        entry = buckets.setdefault(key, [0, s])
-        entry[0] += 1
-
-    rows = []
-    violations = 0
-    for drawn_pt in sorted(buckets, reverse=True):
-        count, sample = buckets[drawn_pt]
-        lp = drawn_pt * shrink
-        ceiling = LANDED_TOLERATED if _is_panel_letter(sample) else LANDED_MAX
-        if lp < LANDED_MIN or lp > LANDED_TOLERATED:
-            state = "FAIL"
-            violations += 1
-        elif lp > ceiling:
-            state = "over"          # outside the guide, but commonly accepted
+    spec = figure_spec(width=width, height_mm=height_mm, aspect=aspect,
+                       preset=preset, body=body, tick=tick, letter=letter,
+                       caption_words=caption_words)
+    apply_style(spec, tick_direction=tick_direction, serif=serif)
+    fig_kw = dict(figsize=spec.figsize)
+    if constrained and "layout" not in kw and "constrained_layout" not in kw:
+        if _mpl_version_tuple() >= (3, 6):
+            fig_kw["layout"] = "constrained"
         else:
-            state = "ok"
-        rows.append((lp, drawn_pt, count, sample, state))
-
-    if verbose:
-        print(f"panel drawn {drawn_mm:.1f} mm -> placed {placed_mm:.1f} mm "
-              f"(shrink {shrink:.3f})")
-        for lp, dp, count, sample, state in rows:
-            snippet = sample if len(sample) <= 22 else sample[:19] + "..."
-            print(f"  [{state:>4}] {dp:5.1f} pt drawn -> {lp:5.2f} pt landed  "
-                  f"x{count:<4d} e.g. {snippet!r}")
-        n_over = sum(1 for r in rows if r[4] == "over")
-        print(f"  house target {LANDED_MIN:g}-{LANDED_MAX:g} pt "
-              f"(hard ceiling {LANDED_TOLERATED:g}): "
-              f"{violations} fail, {n_over} over")
-        jlo, jhi = JOURNAL_WINDOW
-        outside = sum(r[2] for r in rows if not (jlo <= r[0] <= jhi))
-        if outside:
-            print(f"  note: {outside} text object(s) sit outside the artwork "
-                  f"guide's {jlo:g}-{jhi:g} pt window. This is the house target "
-                  f"working as intended, not an error -- see JOURNAL_WINDOW.")
-    return rows, violations
-
-
-def _is_panel_letter(s: str) -> bool:
-    """Panel letters are allowed one step above the body window."""
-    return len(s) == 1 and s.isalpha() and s.islower()
+            fig_kw["constrained_layout"] = True
+    fig_kw.update(kw)
+    fig = plt.figure(**fig_kw)
+    return fig, spec
 
 
 # --------------------------------------------------------------------------
-# Axes helpers
+# Verification & audit
+# --------------------------------------------------------------------------
+
+
+def pdf_size_mm(path) -> tuple[float, float]:
+    """Return ``(width_mm, height_mm)`` of page 1 of an exported PDF.
+
+    Uses pypdf when available, falling back to a direct /MediaBox scan so the
+    audit works with zero extra runtime dependencies.
+    """
+    p = Path(path)
+    try:
+        from pypdf import PdfReader
+        box = PdfReader(str(p)).pages[0].mediabox
+        return float(box.width) * 25.4 / 72.0, float(box.height) * 25.4 / 72.0
+    except Exception:
+        raw = p.read_bytes()
+        m = re.search(
+            rb"/MediaBox\s*\[\s*([-0-9.]+)\s+([-0-9.]+)\s+([-0-9.]+)\s+([-0-9.]+)\s*\]",
+            raw,
+        )
+        if not m:
+            raise ValueError(f"could not read /MediaBox from {p}")
+        x0, y0, x1, y1 = (float(v) for v in m.groups())
+        return abs(x1 - x0) * 25.4 / 72.0, abs(y1 - y0) * 25.4 / 72.0
+
+
+def _is_panel_letter(t) -> bool:
+    """Single bold lowercase letter (a, b, c...) placed as a panel label."""
+    s = t.get_text().strip()
+    if len(s) != 1 or not (s.isalpha() and s.islower()):
+        return False
+    w = t.get_fontweight()
+    return w in ("bold", "semibold", "heavy", "black") or (
+        isinstance(w, (int, float)) and w >= 600)
+
+
+def audit_figure(fig, spec: FigureSpec = None, pdf_path=None,
+                 width_mm: float = None, max_mb: float = 50.0,
+                 width_tol: float = 0.02, verbose: bool = True):
+    """Audit a 1:1 composite figure for physical size, type bounds & uniformity.
+
+    Walks every real `Text` artist in `fig` (catching hard-coded `fontsize=`,
+    seaborn overrides and colorbar ticks), checks cross-panel font uniformity,
+    and -- when `pdf_path` is given -- checks that the exported PDF kept its
+    exact 88 / 180 mm width (catching silent `bbox_inches='tight'` drift) and
+    stayed under the 50 MB submission limit.
+
+    Returns ``(report_dict, n_violations)``.
+    """
+    from matplotlib.text import Text
+
+    fig_w_mm = fig.get_size_inches()[0] / MM
+    fig_h_mm = fig.get_size_inches()[1] / MM
+    target_w_mm = (spec.width_mm if spec is not None
+                   else (float(width_mm) if width_mm is not None else fig_w_mm))
+
+    actual_w_mm, actual_h_mm = fig_w_mm, fig_h_mm
+    file_mb = None
+    width_drift = 0.0
+    violations = 0
+    notes = []
+
+    if pdf_path is not None and Path(pdf_path).exists():
+        actual_w_mm, actual_h_mm = pdf_size_mm(pdf_path)
+        file_mb = Path(pdf_path).stat().st_size / (1024 * 1024)
+        width_drift = abs(actual_w_mm - target_w_mm) / target_w_mm
+        if width_drift > width_tol:
+            violations += 1
+            notes.append(
+                f"FAIL: exported PDF width {actual_w_mm:.1f} mm differs from "
+                f"target {target_w_mm:.1f} mm by {width_drift * 100:.1f}% "
+                "(likely bbox_inches='tight' drift). Keep layout inside the "
+                "fixed 1:1 canvas with tight=False."
+            )
+        if file_mb > max_mb:
+            violations += 1
+            notes.append(
+                f"FAIL: exported PDF is {file_mb:.1f} MB (limit {max_mb:g} MB). "
+                "Set rasterized=True on dense scatters/meshes."
+            )
+
+    if spec is not None and actual_h_mm > spec.max_height_mm + 1.0:
+        notes.append(
+            f"NOTE: height {actual_h_mm:.1f} mm exceeds ~{spec.max_height_mm:.0f} mm "
+            f"guideline for a ~{spec.caption_words}-word caption."
+        )
+
+    # Effective scale if the journal rescales a drifted PDF back to target width
+    effective_scale = target_w_mm / actual_w_mm if actual_w_mm > 0 else 1.0
+
+    # Walk all non-empty Text artists
+    buckets = {}
+    for t in fig.findobj(Text):
+        if not t.get_visible():
+            continue
+        s = t.get_text()
+        if not s or not s.strip():
+            continue
+        drawn_pt = float(t.get_fontsize())
+        is_let = _is_panel_letter(t)
+        key = (round(drawn_pt, 2), is_let)
+        entry = buckets.setdefault(key, [0, s.strip()])
+        entry[0] += 1
+
+    rows = []
+    for (drawn_pt, is_let) in sorted(buckets, key=lambda k: (-k[0], not k[1])):
+        count, sample = buckets[(drawn_pt, is_let)]
+        lp = drawn_pt * effective_scale
+        ceiling = LETTER_MAX if is_let else FONT_MAX
+        if lp < FONT_MIN or lp > ceiling:
+            state = "FAIL"
+            violations += 1
+        elif not is_let and lp > JOURNAL_WINDOW[1]:
+            state = "note"
+        else:
+            state = "ok"
+        rows.append((lp, drawn_pt, count, sample, is_let, state))
+
+    # Cross-panel typography uniformity check
+    tick_sizes = set()
+    label_sizes = set()
+    for ax in fig.axes:
+        if not ax.get_visible() or not ax.axison:
+            continue
+        for lbl in (ax.xaxis.label, ax.yaxis.label):
+            if lbl.get_visible() and lbl.get_text().strip():
+                label_sizes.add(round(float(lbl.get_fontsize()), 1))
+        for tl in list(ax.get_xticklabels()) + list(ax.get_yticklabels()):
+            if tl.get_visible() and tl.get_text().strip():
+                tick_sizes.add(round(float(tl.get_fontsize()), 1))
+
+    uniform_ticks = len(tick_sizes) <= 1
+    uniform_labels = len(label_sizes) <= 1
+    if not uniform_ticks:
+        notes.append(
+            f"NOTE: tick-label sizes vary across panels ({sorted(tick_sizes)} pt). "
+            "All subplots in one composite figure should share one tick size."
+        )
+    if not uniform_labels:
+        notes.append(
+            f"NOTE: axis-label sizes vary across panels ({sorted(label_sizes)} pt). "
+            "All subplots in one composite figure should share one label size."
+        )
+
+    report = {
+        "canvas_mm": (fig_w_mm, fig_h_mm),
+        "target_width_mm": target_w_mm,
+        "pdf_mm": (actual_w_mm, actual_h_mm),
+        "width_drift": width_drift,
+        "file_mb": file_mb,
+        "text_rows": rows,
+        "tick_sizes": sorted(tick_sizes),
+        "label_sizes": sorted(label_sizes),
+        "uniform_ticks": uniform_ticks,
+        "uniform_labels": uniform_labels,
+        "notes": notes,
+        "violations": violations,
+    }
+
+    if verbose:
+        size_line = (f"figure canvas {fig_w_mm:.1f} x {fig_h_mm:.1f} mm "
+                     f"(target width {target_w_mm:.1f} mm)")
+        if pdf_path is not None and file_mb is not None:
+            size_line += (f" | PDF {actual_w_mm:.1f} x {actual_h_mm:.1f} mm, "
+                          f"{file_mb:.2f} MB")
+        print(size_line)
+        for lp, dp, count, sample, is_let, state in rows:
+            snippet = sample if len(sample) <= 22 else sample[:19] + "..."
+            tag = " [letter]" if is_let else ""
+            if abs(effective_scale - 1.0) > 1e-3:
+                print(f"  [{state:>4}] {dp:5.1f} pt -> {lp:5.2f} pt landed  "
+                      f"x{count:<4d} e.g. {snippet!r}{tag}")
+            else:
+                print(f"  [{state:>4}] {lp:5.1f} pt  x{count:<4d} "
+                      f"e.g. {snippet!r}{tag}")
+        for msg in notes:
+            print(f"  {msg}")
+        jlo, jhi = JOURNAL_WINDOW
+        above_guide = sum(r[2] for r in rows if (not r[4]) and r[0] > jhi)
+        if above_guide:
+            print(f"  info: {above_guide} non-letter text object(s) exceed the "
+                  f"official {jlo:g}-{jhi:g} pt window (acceptable under "
+                  f"preset='readable' up to {FONT_MAX:g} pt).")
+        print(f"  audit: {violations} violation(s) "
+              f"(bounds {FONT_MIN:g}-{FONT_MAX:g} pt, letters <= {LETTER_MAX:g} pt)")
+
+    return report, violations
+
+
+# --------------------------------------------------------------------------
+# Axes, panel-lettering & shared-legend helpers
 # --------------------------------------------------------------------------
 
 
@@ -698,23 +753,196 @@ def clean_axes(ax, grid_axis: str = "y", box: bool = False):
     return ax
 
 
-def panel_letter(ax, letter: str, x: float = -0.14, y: float = 1.06,
-                 size: float = None):
-    """Nature-style panel label: lowercase, bold, no parentheses, top-left.
+def panel_letter(ax, letter: str, dx_mm: float = -2.0, dy_mm: float = 1.5,
+                 size: float = None, ha: str = "right", va: str = "bottom"):
+    """Place a single Nature-style panel letter at a fixed physical mm offset.
 
-    size defaults to the current draw-scaled letter size, so the letter shrinks
-    with the panel instead of landing at 4 pt.
+    Anchored to the top-left corner of `ax` via `ScaledTranslation`, so the
+    physical gap stays identical regardless of panel width or aspect ratio.
+    For multi-panel figures with unequal subplot sizes, prefer `label_panels()`
+    so row and column letters snap onto exact shared alignments.
     """
     if size is None:
         size = mpl.rcParams["figure.titlesize"]
-    ax.text(x, y, letter, transform=ax.transAxes, fontsize=size,
-            fontweight="bold", va="top", ha="left")
+    offset = ScaledTranslation(dx_mm * MM, dy_mm * MM, ax.figure.dpi_scale_trans)
+    ax.text(0.0, 1.0, letter, transform=ax.transAxes + offset,
+            fontsize=size, fontweight="bold", ha=ha, va=va)
     return ax
+
+
+def label_panels(fig, axes, letters=None, dx_mm: float = None,
+                 dy_mm: float = 1.5, align_rows: bool = True,
+                 align_cols: bool = True, row_tol_mm: float = 4.0,
+                 col_tol_mm: float = 4.0, size: float = None):
+    """Place bold lowercase panel letters aligned across a composite figure.
+
+    Resolves the figure layout first (`fig.canvas.draw()`), measures each
+    panel's axes box and tight ink box (including y-ticks and y-label) in mm,
+    and places `a, b, c...` at figure coordinates so unequal panel widths and
+    heights never cause misaligned letters.
+
+    Parameters
+    ----------
+    axes : sequence of Axes to label (invisible axes are skipped).
+    letters : iterable of labels; defaults to 'a', 'b', 'c', ...
+    dx_mm : explicit horizontal offset in mm from each panel's left spine.
+        Default None aligns each letter with the left edge of the panel's own
+        tight bounding box (y-label / y-ticks), keeping it clear of ticks and
+        inside the figure canvas.
+    dy_mm : vertical gap in mm above each panel's top spine.
+    align_rows : snap letters in the same horizontal row onto one shared y.
+    align_cols : snap letters in the same vertical column onto one shared x.
+    """
+    visible = [ax for ax in axes if ax.get_visible()]
+    if not visible:
+        return []
+    if letters is None:
+        letters = [chr(97 + i) for i in range(len(visible))]
+    else:
+        letters = list(letters)
+    if len(letters) != len(visible):
+        raise ValueError(f"got {len(letters)} letters for {len(visible)} visible axes")
+    if size is None:
+        size = mpl.rcParams["figure.titlesize"]
+
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    fig_w_in, fig_h_in = fig.get_size_inches()
+    fig_w_mm, fig_h_mm = fig_w_in / MM, fig_h_in / MM
+    dpi = fig.dpi
+
+    spine_x0 = []
+    spine_y1 = []
+    gs_row_key = []
+    gs_col_key = []
+    xs_mm = []
+    ys_mm = []
+    for ax in visible:
+        pos = ax.get_position()
+        sx0 = pos.x0 * fig_w_mm
+        sy1 = pos.y1 * fig_h_mm
+        spine_x0.append(sx0)
+        spine_y1.append(sy1)
+
+        try:
+            ss = ax.get_subplotspec()
+        except Exception:
+            ss = None
+        if ss is not None:
+            gs_id = id(ss.get_gridspec())
+            gs_row_key.append((gs_id, ss.rowspan.start))
+            gs_col_key.append((gs_id, ss.colspan.start))
+        else:
+            gs_row_key.append(None)
+            gs_col_key.append(None)
+
+        if dx_mm is None:
+            try:
+                tb = ax.get_tightbbox(renderer)
+                tx0 = (tb.x0 / dpi) / MM if tb is not None else sx0
+            except Exception:
+                tx0 = sx0
+            xs_mm.append(min(tx0, sx0))
+        else:
+            xs_mm.append(sx0 + dx_mm)
+        ys_mm.append(sy1 + dy_mm)
+
+    if align_rows:
+        used = [False] * len(visible)
+        for i in range(len(visible)):
+            if used[i]:
+                continue
+            grp = [
+                j for j in range(len(visible))
+                if not used[j] and (
+                    (gs_row_key[i] is not None and gs_row_key[j] == gs_row_key[i])
+                    or abs(spine_y1[j] - spine_y1[i]) <= row_tol_mm
+                )
+            ]
+            shared_y = max(ys_mm[j] for j in grp)
+            for j in grp:
+                ys_mm[j] = shared_y
+                used[j] = True
+
+    if align_cols:
+        used = [False] * len(visible)
+        for i in range(len(visible)):
+            if used[i]:
+                continue
+            grp = [
+                j for j in range(len(visible))
+                if not used[j] and (
+                    (gs_col_key[i] is not None and gs_col_key[j] == gs_col_key[i])
+                    or abs(spine_x0[j] - spine_x0[i]) <= col_tol_mm
+                )
+            ]
+            shared_x = min(xs_mm[j] for j in grp)
+            for j in grp:
+                xs_mm[j] = shared_x
+                used[j] = True
+
+    # Keep glyphs safely inside the exact 1:1 canvas
+    glyph_h_mm = float(size) * 25.4 / 72.0
+    placed = []
+    for ch, xmm, ymm in zip(letters, xs_mm, ys_mm):
+        xmm = max(0.6, min(xmm, fig_w_mm - 2.0))
+        ymm = max(0.6, min(ymm, fig_h_mm - glyph_h_mm - 0.6))
+        t = fig.text(xmm / fig_w_mm, ymm / fig_h_mm, ch,
+                     fontsize=size, fontweight="bold", ha="left", va="bottom")
+        placed.append(t)
+    return placed
+
+
+def shared_legend(fig, handles=None, labels=None, ax=None, ncol: int = None,
+                  loc: str = "lower center", bbox_to_anchor=None, **kw):
+    """Place one frameless figure-wide legend, avoiding per-panel repetition.
+
+    Preferred pattern: reserve a narrow dedicated GridSpec row/slot `ax_leg`
+    and pass `ax=ax_leg`. The layout engine then accounts for the legend
+    natively so it cannot collide with ticks or drift outside the 1:1 canvas.
+
+    When `handles` is omitted, unique (handle, label) pairs are collected in
+    order across all axes in `fig`.
+    """
+    if handles is None:
+        seen = {}
+        for a in fig.axes:
+            if a is ax:
+                continue
+            hs, ls = a.get_legend_handles_labels()
+            for h, lab in zip(hs, ls):
+                if lab and not lab.startswith("_") and lab not in seen:
+                    seen[lab] = h
+        labels = list(seen.keys())
+        handles = list(seen.values())
+    elif labels is None:
+        labels = [h.get_label() for h in handles]
+
+    if not handles:
+        return None
+
+    if ncol is None:
+        ncol = min(len(handles), 4)
+
+    leg_kw = dict(frameon=False, ncol=ncol,
+                  fontsize=mpl.rcParams["legend.fontsize"],
+                  handlelength=mpl.rcParams["legend.handlelength"],
+                  columnspacing=mpl.rcParams["legend.columnspacing"],
+                  handletextpad=mpl.rcParams["legend.handletextpad"])
+    leg_kw.update(kw)
+
+    if ax is not None:
+        ax.axis("off")
+        return ax.legend(handles, labels, loc="center", **leg_kw)
+
+    if bbox_to_anchor is not None:
+        leg_kw["bbox_to_anchor"] = bbox_to_anchor
+    return fig.legend(handles, labels, loc=loc, **leg_kw)
 
 
 def share_outer_labels(axes, n_rows: int, n_cols: int,
                        xlabel: str | None = None, ylabel: str | None = None):
-    """Keep axis labels only on the outer ring of a subplot grid."""
+    """Keep axis labels only on the outer ring of a full subplot grid."""
     flat = axes.flat if hasattr(axes, "flat") else axes
     for i, ax in enumerate(flat):
         row, col = divmod(i, n_cols)
@@ -805,82 +1033,89 @@ def set_outdir(path) -> None:
     _OUTDIR = Path(path)
 
 
-def save_all(base: str, fig=None, dpi: int = 300, formats=("pdf", "svg", "png"),
-             **kw):
-    """Export one panel to PDF (journal + assembly), SVG (editing), PNG (preview).
+def save_all(base: str, fig=None, spec: FigureSpec = None, dpi: int = 300,
+             formats=("pdf", "svg", "png"), tight: bool = False,
+             audit: bool = True, **kw):
+    """Export a complete 1:1 figure to PDF (journal), SVG (editing/Word), PNG (inspection).
 
-    Always call on the *panel*, not on an assembled composite -- complex main
-    figures are assembled in a vector tool, not in matplotlib.
+    By default `tight=False` (`bbox_inches=None`) so the exported PDF keeps the
+    exact 88 mm or 180 mm canvas width without silently rescaling text on
+    submission. When `audit=True`, verifies the exported PDF dimensions, file
+    size, font bounds and cross-panel uniformity immediately after writing.
     """
     f = fig if fig is not None else plt.gcf()
+    save_kw = dict(kw)
+    if "bbox_inches" not in save_kw:
+        save_kw["bbox_inches"] = "tight" if tight else None
+
     written = []
+    pdf_written = None
     for ext in formats:
         d = _OUTDIR / ext
         d.mkdir(parents=True, exist_ok=True)
         path = d / f"{base}.{ext}"
         if ext == "png":
-            f.savefig(path, dpi=dpi, bbox_inches="tight", **kw)
+            f.savefig(path, dpi=dpi, **save_kw)
         else:
-            f.savefig(path, bbox_inches="tight", **kw)
+            f.savefig(path, **save_kw)
         written.append(str(path))
+        if ext == "pdf":
+            pdf_written = path
+
+    if audit:
+        audit_figure(f, spec=spec, pdf_path=pdf_written, verbose=True)
     return written
 
 
-def export_legend(handles, base: str, ncol: int = 1, figsize=(4, 1.5),
-                  fontsize: float = None, **kw):
-    """Render a legend as its own file so it can be placed freely at assembly.
-
-    handles: list of Line2D / Patch artists carrying `label=`.
-
-    The legend file must be drawn at the SAME draw_scale as the panels it will
-    sit next to, or it will not match once everything is placed. fontsize
-    defaults to the current scaled legend size, which does exactly that.
-    """
-    if fontsize is None:
-        fontsize = mpl.rcParams["legend.fontsize"]
-    fig, ax = plt.subplots(figsize=figsize)
-    ax.axis("off")
-    ax.legend(handles=handles, loc="center", frameon=False, ncol=ncol,
-              fontsize=fontsize, handlelength=1.6, columnspacing=2.0,
-              handletextpad=0.6, **kw)
-    paths = save_all(base, fig)
-    plt.close(fig)
-    return paths
-
-
 # --------------------------------------------------------------------------
-# Self-test: python nature_style.py -> demo panel + legend in ./pdf ./svg ./png
+# Self-test: python nature_style.py -> 1:1 composite demo in ./pdf ./svg ./png
 # --------------------------------------------------------------------------
 
 if __name__ == "__main__":
     import numpy as np
-    from matplotlib.patches import Patch
 
-    # This panel will occupy 88 mm of the assembled figure; draw it 2x for
-    # comfort. draw_scale changes nothing about the landed result.
-    p = panel(placed_mm=88, height_mm=56, draw_scale=2.0)
-    apply_style(p)
-    print(p)
+    fig, spec = new_figure("double", height_mm=72)
+    print(spec)
+
+    # Unequal-width 2-panel composite + dedicated bottom legend row
+    gs = fig.add_gridspec(2, 2, height_ratios=[1.0, 0.14], width_ratios=[1.55, 1.0])
+    ax_a = fig.add_subplot(gs[0, 0])
+    ax_b = fig.add_subplot(gs[0, 1])
+    ax_leg = fig.add_subplot(gs[1, :])
 
     rng = np.random.default_rng(0)
     x = np.linspace(0, 24, 200)
+    items = list(SEMANTIC_EXAMPLE.items())[:3]
+    means = []
+    for i, (name, color) in enumerate(items):
+        y = np.sin(x / 3 + i) + i * 0.4 + rng.normal(0, 0.03, x.size)
+        ax_a.plot(x, y, color=color, label=name)
+        means.append(float(np.mean(y)))
 
-    fig, ax = plt.subplots(figsize=p.figsize)
-    for i, (name, color) in enumerate(list(SEMANTIC_EXAMPLE.items())[:3]):
-        ax.plot(x, np.sin(x / 3 + i) + i * 0.4 + rng.normal(0, 0.03, x.size),
-                color=color, label=name)
-    ax.set_xlabel("Time (h)")
-    ax.set_ylabel(r"Response (unit h$^{-1}$)")
-    ax.set_xlim(0, 24)
-    ax.set_xticks(range(0, 25, 6))
-    clean_axes(ax)
-    reference_line(ax, "zero")
-    panel_letter(ax, "a")
+    ax_a.set_xlabel("Time (h)")
+    ax_a.set_ylabel(r"Response (unit h$^{-1}$)")
+    ax_a.set_xlim(0, 24)
+    ax_a.set_xticks(range(0, 25, 6))
+    clean_axes(ax_a)
+    reference_line(ax_a, "zero")
 
-    landed_report(fig, p)
+    pos = np.arange(len(items))
+    ax_b.bar(pos, means, color=[c for _, c in items], edgecolor="white",
+             linewidth=0.3, width=0.58)
+    ax_b.set_xticks(pos)
+    ax_b.set_xticklabels([k.replace("Component ", "Comp. ") for k, _ in items])
+    ax_b.set_ylabel(r"Mean response (unit h$^{-1}$)")
+    clean_axes(ax_b)
+    reference_line(ax_b, "zero")
 
-    # Palette checks: the neutral of DIVERGING must land at 0.5, and every
-    # semantic colour must be tellable from every other in greyscale.
+    shared_legend(fig, ax=ax_leg, ncol=3)
+    # Leave room at the top of the 1:1 canvas for bold panel letters
+    if hasattr(fig, "get_layout_engine") and fig.get_layout_engine() is not None:
+        fig.get_layout_engine().set(h_pad=0.04, w_pad=0.06,
+                                    rect=(0.0, 0.0, 1.0, 0.94))
+    label_panels(fig, [ax_a, ax_b])
+
+    # Palette checks
     dc = diverging_cmap()
     got, want = mcolors.to_hex(dc(0.5)), DIVERGING[7]
     assert abs(lightness(got) - lightness(want)) < 0.5, \
@@ -891,9 +1126,7 @@ if __name__ == "__main__":
     print()
     palette_report(CLASSES6, ordered=True, name="CLASSES6",
                    labels=[f"class {i + 1}" for i in range(len(CLASSES6))])
+    print()
 
-    save_all("demo_panel", fig)
-    export_legend([Patch(facecolor=c, label=k) for k, c in SEMANTIC_EXAMPLE.items()],
-                  "demo_legend", ncol=3, figsize=(DOUBLE_COL, 0.5))
-
-    print("wrote pdf/, svg/, png/ demo_panel.* and demo_legend.*")
+    save_all("demo_figure", fig, spec=spec)
+    print("wrote pdf/, svg/, png/ demo_figure.*")

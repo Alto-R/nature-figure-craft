@@ -142,14 +142,18 @@ layers separate.
 
 The official guide illustrates this explicitly as a correct/incorrect pair.
 
-## 8. Assembly and file limits
+## 8. Composite layout, assembly and file limits
 
-Recommended assembly software (vector-capable): **Adobe Illustrator**, **PDF**,
-**PowerPoint**.
+For standard quantitative figures, build the complete multi-panel figure directly in
+one script at exact 88 mm or 180 mm width (`workflow.md` §1–5).
 
-Not accepted for final assembly: BMP, GIF, GIMP, JPG, PNG, Tex, TIFF.
+When combining incompatible engines (e.g. R chord diagrams, photographs, micrographs,
+or hand-drawn conceptual schematics), recommended vector assembly tools are: **Adobe
+Illustrator**, **PDF**, or **PowerPoint**.
 
-- All text and overlaid elements in the assembled figure must remain editable.
+Not accepted for final artwork or assembly: BMP, GIF, GIMP, JPG, PNG, Tex, TIFF.
+
+- All text and overlaid elements in the final figure must remain editable.
 - Lines, arrows, axes, scale bars, and text boxes must be vector objects.
 - Raster components placed at 300 dpi or original resolution.
 - **Keep each final figure file under 50 MB.**
@@ -207,7 +211,7 @@ chemical-structure template.
 | Problem | Requirement |
 |---|---|
 | Charts submitted as PNG/JPG | Must be AI/EPS/PDF vector |
-| Text too large or too small | 5–12 pt landed; house target 9–10.5 pt body (the guide itself asks 5–7 — see SKILL.md Step 0) |
+| Text too large or too small | Official guide: 5–7 pt printed (8–8.5 pt bold panel letters). Default `journal` preset (6.5–7.0 pt) sits strictly inside it; hard bounds 5–10 pt (see SKILL.md Step 0) |
 | Final figure assembled in Word | Not recommended; layers flatten |
 | Screenshot of an Excel chart | Export to PDF instead |
 | All Photoshop layers merged | Text and line art must stay editable |
@@ -219,11 +223,11 @@ chemical-structure template.
 ## Condensed standard
 
 ```text
-size close to final published size
-Arial or Helvetica
-5-12 pt type (house target 9-10.5)
+exact 1:1 final published size (88 mm or 180 mm wide, no tight-bbox width drift)
+Arial or Helvetica, uniform across all panels
+5-7 pt official window (default journal preset: 6.5-7.0 pt; bold letters 8.5 pt; hard cap 10 pt)
 RGB for original research
-AI / EPS / PDF vector for charts, schematics, maps
+AI / EPS / PDF vector (plus SVG) for charts, schematics, maps
 >= 300 dpi for photographs and complex renders
 all text, arrows, axes, scale bars remain editable
 nothing flattened

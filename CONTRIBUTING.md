@@ -81,9 +81,10 @@ ruff check --select E9,F63,F7,F82 --target-version py39 .
 - **Every module keeps a self-test on synthetic data** (`if __name__ ==
   "__main__":` in Python, `if (sys.nframe() == 0L)` in R). No project data and
   no network access in self-tests or tests.
-- **Sizes are landed sizes.** Type is specified by what it measures on the
-  printed page (see `nature_style.panel()` and `references/spec.md`), never by
-  a raw `figsize` or `cex`.
+- **Figures are built 1:1 at printed size.** Type and geometry are specified
+  directly in final printed points on an 88 mm or 180 mm canvas (see
+  `nature_style.new_figure()` and `references/spec.md`), never rescaled from
+  arbitrary `figsize` dimensions or raw `cex`.
 - **The PDF is the deliverable.** Exports must embed their fonts. Matplotlib
   needs `pdf.fonttype = 42`; R needs `cairo_pdf()`.
 - **Python 3.9+.** CI tests 3.9 and 3.13.

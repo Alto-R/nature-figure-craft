@@ -144,7 +144,8 @@ propagate to every other panel in the paper — bar charts, maps, Sankey diagram
 - points drawn on top with white edges
 - optional marginal histograms above and right — that is where a reader checks
   whether a threshold sits in a valley or in the middle of a mode
-- the legend is a **thumbnail of the partition itself**, exported standalone
+- the legend is a **thumbnail of the partition itself**, drawn directly into a
+  dedicated `GridSpec` slot or corner inset (`partition_legend(part, ax=ax_leg)`)
 
 ```python
 from nature_quadrant import threshold, regions, region_background, divider
@@ -152,7 +153,7 @@ from nature_quadrant import threshold, regions, region_background, divider
 t = threshold(df.cost, 'median')                  # value + a caption string
 part = regions([...], default='Unviable')         # classify(x, y) -> class name
 region_background(ax, part, xlim, ylim)           # the classifier, on a grid
-divider(ax, x=t.value, diagonal=True, spec=p)     # grey median, accent break-even
+divider(ax, x=t.value, diagonal=True)             # grey median, accent break-even
 ```
 
 **Layout ratios**: main panel square or close to it; marginals 15–25% of its
@@ -162,7 +163,7 @@ so the connectors stay short.
 **Rules** — full method in [quadrant.md](quadrant.md), of which this template is
 the layout half:
 - Name the classes for the **data condition**, in words, never for a screen
-  position — axes get inverted at assembly and "top right" does not survive it.
+  position — axes get inverted when "low is good" and "top right" does not survive it.
 - The dividing lines must be *derived*, not eyeballed: break-even from physics,
   thresholds from a stated statistic (global median) — and stated in the caption.
   Recount the classes under a defensible alternative line before publishing; if
@@ -198,8 +199,9 @@ direction.
 **Fails when**: fewer than ~5% of entities actually change state (a table is better),
 or when the categories are not mutually exclusive.
 
-Tools: `plotly.graph_objects.Sankey` (export SVG then restyle in Illustrator), or
-`matplotlib` + manual Bezier ribbons for full control.
+Tools: `matplotlib` with manual Bezier `PathPatch` ribbons (keeps everything inside
+one 1:1 composite script), or `plotly.graph_objects.Sankey` exported to SVG/PDF as a
+cross-tool exception (`workflow.md` §9).
 
 ## 6. Ridgeline + mirrored bars
 

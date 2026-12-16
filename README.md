@@ -27,7 +27,7 @@
 
 我是 [Churui Huang](https://alto-r.github.io/)，北京大学在读研究生，我的研究兴趣位于能源与交通系统 · 能源地理 · 城市计算 · 优化 · 人工智能的交叉领域。
 
-这个库是我自己投稿过程中反复踩坑之后攒出来的：里面的配色、版式规则、地图图层顺序、象限图分界线的定法、面板分开画再拼版的流程，基本都来自实际写论文时画过的图。
+这个库是我自己投稿过程中反复踩坑之后攒出来的：里面的配色、版式规则、地图图层顺序、象限图分界线的定法、1:1 整图多面板排版与视觉自检约束，基本都来自实际写论文时画过的图。
 
 **会持续更新。** 每写一篇新论文、画一批新图，就会把新踩到的坑和新总结出来的规则补进去——尤其是 `palettes.md` 这类示例库，会随着后面的图慢慢变厚。
 
@@ -52,7 +52,7 @@
 大多数不好的图，问题不在**画得糙**，而在**选错了图**——一张排版精美的分组柱状图，如果数据本来是时间序列，那它依然是错的。所以这里把配图拆成前后两步，各做成一个 skill：
 
 - **`chart-type-chooser`** —— 写任何绘图代码之前用。先给数据做画像，再问"这张图要让读者记住哪一句话"，然后回 2–3 个候选图型、被否掉的方案和理由、编码方案，以及一遍反模式检查。覆盖九类表达意图下约 70 种图型。
-- **`nature-figure-production`** —— 图型定了之后用。按 Nature 系期刊的终稿规格（88/180 mm 栏宽、落版字号、可编辑矢量、RGB、50 MB 上限）和 house style 出图，含分布、系数、构成、拟合、密度、状态时间轴、矩阵等常见面板家族的组件配方，地图、象限图、弦图三类"自带几何"的图族配方，以及面板分开画、图例单独导出、最后矢量拼版的生产流程。
+- **`nature-figure-production`** —— 图型定了之后用。按 Nature 系期刊的终稿规格（88/180 mm 1:1 精确栏宽、全图统一字号、可编辑矢量、RGB、50 MB 上限）和 house style 直接单脚本产出完整复合图，含分布、系数、构成、拟合、密度、状态时间轴、矩阵等常见面板家族的组件配方，地图、象限图、弦图三类"自带几何"的图族配方，以及物理对齐子图号、图内共享图例、PDF 尺寸自动审计和闭环视觉自检。
 
 两者都不替你做学术判断：它们负责的是**把判断稳定地落到纸面上**这一段。
 
@@ -130,7 +130,7 @@ Copy-Item -Recurse -Force -Path chart-type-chooser, nature-figure-production -De
 
 ```text
 $chart-type-chooser 先分析 data.csv，推荐适合表达地区差异的图型，并解释取舍。
-$nature-figure-production 按刚才确定的图型和编码方案出图，导出 PDF、SVG 和 PNG，并检查落版字号。
+$nature-figure-production 按刚才确定的图型和编码方案直接出 1:1 复合图，导出 PDF、SVG 和 PNG，审计尺寸与字号并做视觉自检。
 ```
 
 两步之间沿用已确认的结论、数据路径、筛选条件、图型和编码方案；切换 Claude Code / Codex 时，把这些信息和已有绘图脚本带到新会话即可继续。弦图另需 R 和 `circlize`；地图另需 `cartopy` / `geopandas`，读取 `.xlsx` 另需 `openpyxl`。
@@ -163,22 +163,22 @@ nature-figure-craft/
     │   ├── composition.md              # 十个多面板构图模板
     │   ├── quadrant.md                 # 象限图：分界线怎么定、命名、图层、边际、图例
     │   ├── maps.md                     # 地图面板：图层栈、basemap 预设、点 vs 多边形
-    │   └── workflow.md                 # 面板分离生产流程 + 投稿前审查清单
+    │   └── workflow.md                 # 1:1 整图生产流程、布局约束、视觉自检与投稿前审查清单
     └── assets/
-        ├── nature_style.py             # panel() / apply_style() / landed_report() / save_all()
-        │                               #   + 全部配色常量、diverging_cmap()、palette_report()
+        ├── nature_style.py             # new_figure() / apply_style() / label_panels() / shared_legend()
+        │                               #   / audit_figure() / save_all() + 全部配色常量、palette_report()
         ├── nature_panels.py            # 面板组件：小提琴 / 森林图 / 堆叠 / 拟合 / 密度 / 状态带 / 矩阵
-        ├── nature_map.py               # 地图五层：basemap / 多边形 / 密度场 / 值点 / 边际剖面
-        ├── nature_quadrant.py          # 象限图：阈值推导 / 分区背景 / 气泡 / inset / 示意图图例
-        └── nature_chord.R              # 弦图（circlize）：透明度编码流量、矢量导出、可选分组
+        ├── nature_map.py               # 地图五层：basemap（支持直接放进复合 GridSpec）/ 多边形 / 密度场 / 值点 / 边际剖面
+        ├── nature_quadrant.py          # 象限图：阈值推导 / 分区背景 / 气泡 / inset / 嵌入式示意图图例
+        └── nature_chord.R              # 弦图（circlize，跨工具例外）：透明度编码流量、矢量导出、可选分组
 ```
 
-四个 asset 自带 self-test（合成数据），直接跑就出 demo 图：
+四个 asset 自带 self-test（合成数据），直接跑就出 1:1 demo 图：
 
 ```bash
-python nature_style.py      # demo 样式图 + 配色体检报告
+python nature_style.py      # 1:1 双栏复合 demo 图 + PDF 审计 + 配色体检报告
 python nature_panels.py     # demo_panels.png（八个面板家族）/ demo_panels_timeline.png
-python nature_quadrant.py   # demo_quadrant.png / _legend.png / _2x2.png
+python nature_quadrant.py   # demo_quadrant.png（含嵌入式分区图例与 zoom inset 的复合图）
 Rscript nature_chord.R      # demo_chord_ungrouped.* / _grouped.* / _legend.pdf
 ```
 
@@ -240,19 +240,22 @@ cd your_project/figures && python nature_style.py     # self-test，生成 demo 
 ```
 
 ```python
-from nature_style import panel, apply_style, landed_report, save_all, clean_axes, panel_letter
+from nature_style import (new_figure, clean_axes, shared_legend,
+                          label_panels, save_all)
 
-p = panel(placed_mm=60, aspect=0.8)      # 这个面板最终占 60 mm，而不是"画多大"
-apply_style(p)
-fig, ax = plt.subplots(figsize=p.figsize)
+fig, spec = new_figure("double", height_mm=72)   # 精确 180 × 72 mm 1:1 画布
+gs = fig.add_gridspec(2, 2, height_ratios=[1.0, 0.14], width_ratios=[1.55, 1.0])
+ax_a = fig.add_subplot(gs[0, 0])
+ax_b = fig.add_subplot(gs[0, 1])
+ax_leg = fig.add_subplot(gs[1, :])
 ...
-clean_axes(ax)
-panel_letter(ax, 'a')
-landed_report(fig, p)                    # 导出前先量一遍落版字号
-save_all('fig1_a_timeseries', fig)       # 同时写出 pdf/ svg/ png/
+clean_axes(ax_a); clean_axes(ax_b)
+shared_legend(fig, ax=ax_leg, ncol=3)            # 专用网格槽共享图例，不与轴标签碰撞
+label_panels(fig, [ax_a, ax_b])                  # 物理偏移对齐的 a, b 标号
+save_all("fig1", fig, spec=spec)                 # 写出 pdf/ svg/ png/ 并自动审计 PDF 尺寸与字号
 ```
 
-这里最要紧的一条：**字号要按"落到版面上是多大"来定，而不是按脚本里画多大来定**。真实主图是十几到二十几个面板拼出来的，每个面板落版宽度都不一样，所以没有一个统一的 `figsize` 可用；不变的是那条算式——`landed_pt = drawn_pt × (placed_mm / drawn_mm)`。`panel()` 负责算，`landed_report()` 负责验。
+这里最要紧的两条：**1:1 精确物理画布 + 全图统一字号层级**。直接在最终栏宽（88 mm 单栏 / 180 mm 双栏）上组合全部子图，默认 `journal` 预设（注释 7.0 pt，刻度/轴标签/图例统一 6.5 pt，粗体子图号 8.5 pt）严丝合缝落在 Nature 官方 5–7 pt 规范窗口内；`save_all()` 默认关闭 `bbox_inches='tight'` 防止导出 PDF 宽度漂移，并用 `audit_figure()` 自动核验 PDF 实际 `/MediaBox` 宽度、文本字号范围及跨子图一致性。
 
 ## 💡 核心观点
 

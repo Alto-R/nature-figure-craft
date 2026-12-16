@@ -29,15 +29,18 @@ more than one claim — but check that before cutting, because a map missing the
 layer a reader needs to orient themselves fails at the one job a map panel has.
 
 ```python
-from nature_style import panel, apply_style, save_all
-from nature_map import map_axes, value_points, add_colorbar
+from nature_style import new_figure, label_panels, save_all
+from nature_map import use_basemap, map_axes, value_points, add_colorbar
 
-p = panel(placed_mm=120, aspect=0.5, draw_scale=2)
-apply_style(p)
-fig, ax = map_axes(p)                   # global Robinson; pass extent= for a region
-sc = value_points(ax, lon, lat, value, spec=p)
-add_colorbar(fig, ax, sc, 'Value (unit)', spec=p)
-save_all('fig1_a_map', fig)
+use_basemap("published_linework")
+fig, spec = new_figure("double", height_mm=110)
+gs = fig.add_gridspec(2, 2, height_ratios=[1.6, 1.0])
+_, ax_map = map_axes(fig=fig, subplot_spec=gs[0, :])   # global Robinson in composite slot
+sc = value_points(ax_map, lon, lat, value)
+add_colorbar(fig, ax_map, sc, 'Value (unit)')
+...
+label_panels(fig, [ax_map, ax_b, ax_c])
+save_all('fig1', fig, spec=spec)
 ```
 
 ## 2. Points or polygons
@@ -89,7 +92,10 @@ they would themselves be read as data.
 - **The colormap is chosen from the data, not from habit.** `pick_cmap` returns
   a diverging ramp centred on the reference value when the variable straddles
   it, and a sequential ramp when it does not. It never returns a rainbow.
-- **Region names belong to the text layer** — added at assembly, not in the script.
+- **Region names should be selective and non-overlapping** — place only the few
+  regions the claim refers to (via `polygon_overlay(..., label_column=...)` or
+  direct `ax.text` in `PlateCarree` coordinates) and verify clearance in the visual
+  self-inspection pass (`SKILL.md` Step 6).
 
 ## 5. Two implementation traps
 

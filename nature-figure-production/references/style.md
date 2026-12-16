@@ -30,19 +30,28 @@ encodings, region fills — see **[palettes.md](palettes.md)**.
 
 ## 1. Panel letters
 
-Nature style is **lowercase, bold, no parentheses**, tight to the top-left of the axes.
+Nature style is **lowercase, bold, no parentheses**, tight to the top-left of each
+panel block (8.5 pt bold in the default `journal` preset).
+
+Do **not** place panel letters with `ax.text(-0.14, 1.06, ..., transform=ax.transAxes)`
+when panels differ in width or height: a fixed axes fraction translates to different
+physical millimetres on narrow vs wide panels, staggering the letters across a row.
+
+Use `label_panels()` from `nature_style.py` after the layout is built — it measures
+each panel's rendered position and tight y-label edge in mm and snaps same-row and
+same-column letters onto razor-straight baselines (even across fixed-aspect matrices,
+maps, or marginal histograms):
 
 ```python
-for i, ax in enumerate(axes.flat):
-    ax.text(-0.14, 1.06, chr(97 + i), transform=ax.transAxes,
-            fontsize=8, fontweight='bold', va='top', ha='left')
+from nature_style import label_panels, panel_letter
+
+label_panels(fig, [ax_a, ax_b, ax_c, ax_d])       # aligned across the composite
+panel_letter(ax_a, 'a', dx_mm=-2.0, dy_mm=1.5)    # single panel, fixed physical mm
 ```
 
 `(a)` with parentheses, and centred-below placement, are IEEE / Elsevier conventions.
-Pick one convention and never mix within a paper.
-
-Always position with `transform=ax.transAxes` so the letter stays put when data
-ranges change. Hide unused grid slots with `ax.set_visible(False)`.
+Pick one convention and never mix within a paper. Hide unused grid slots with
+`ax.set_visible(False)`.
 
 ## 2. Titles and captions
 
@@ -125,41 +134,52 @@ ax.tick_params(axis='both', length=2.5, width=0.6)
 
 ## 6. Legends
 
-```python
-ax.legend(frameon=False, fontsize=6)                       # standard
-ax.legend(loc='upper center', bbox_to_anchor=(0.5, 1.15),
-          ncol=4, frameon=False, fontsize=6)               # many series, above axes
-
-handles, labels = ax.get_legend_handles_labels()           # shared across panels
-fig.legend(handles, labels, loc='lower center', bbox_to_anchor=(0.5, -0.02),
-           ncol=3, frameon=False, fontsize=6,
-           handlelength=1.6, columnspacing=2.0, handletextpad=0.6)
-```
-
-Rules: `frameon=False` always; no legend title; label only what matters; one shared
-legend for a multi-panel figure rather than one per panel.
-
-For real production figures, export the legend as a **separate file** so it can be
-placed freely during assembly — see `workflow.md`.
-
-## 7. Multi-panel shared labels
-
-Only the outer ring of a grid carries axis labels.
+Prefer **direct labelling** for 2–4 well-separated curves or named regions. When a
+legend is needed, draw it once per encoding inside the composite figure — never
+repeat the same legend in every panel:
 
 ```python
-for i, ax in enumerate(axes.flat):
-    row, col = divmod(i, n_cols)
-    if col > 0:
-        ax.set_ylabel(''); ax.set_yticklabels([])
-    if row < n_rows - 1:
-        ax.set_xlabel(''); ax.set_xticklabels([])
+from nature_style import shared_legend
 
-fig.supylabel(r'Mean per-capita cost (USD capita$^{-1}$)', fontsize=7, x=0.005)
-plt.subplots_adjust(wspace=0.08, hspace=0.30)
+# Recommended: reserve a dedicated narrow GridSpec row/slot so constrained_layout
+# accounts for the legend natively and prevents overlap or canvas clipping.
+gs = fig.add_gridspec(2, 2, height_ratios=[1.0, 0.14])
+ax_a = fig.add_subplot(gs[0, 0])
+ax_b = fig.add_subplot(gs[0, 1])
+ax_leg = fig.add_subplot(gs[1, :])
+...
+shared_legend(fig, ax=ax_leg, ncol=3)          # auto-deduplicates across fig.axes
+
+# Local legend inside a panel when that panel carries its own distinct encoding:
+ax.legend(frameon=False, loc='upper right')
 ```
 
-`hspace >= 0.3` for stacked panels — the 0.2 default causes label collisions.
-Call `plt.tight_layout()` first, then `subplots_adjust()` for fine control.
+Rules: `frameon=False` always; no legend title; label only what matters; legend font
+size equals tick and axis-label size (6.5 pt in the default `journal` preset). Keep
+unrelated semantic encodings near their own panel group rather than merging them into
+one legend.
+
+## 7. Multi-panel layout and shared labels
+
+Build the figure 1:1 with `new_figure(..., constrained=True)` so margins, colorbars,
+and dedicated legend slots stay inside the exact 88 or 180 mm canvas without relying
+on `bbox_inches='tight'` (`workflow.md` §4–5).
+
+For homogeneous grids, only the outer ring carries axis labels. Use
+`share_outer_labels()` for full rectangles or `nature_panels.tidy_grid()` for ragged
+bottom rows:
+
+```python
+from nature_style import share_outer_labels
+
+share_outer_labels(axes, n_rows, n_cols, xlabel='Scenario')
+fig.supylabel(r'Mean per-capita cost (USD capita$^{-1}$)', fontsize=6.5)
+```
+
+Keep tight gutters (1–2 mm) between coupled panels sharing an axis and uniform wider
+gutters (5–8 mm) between independent panels. Back-calculate `GridSpec` ratios for
+fixed-aspect panels (maps, matrices, square quadrants) so matplotlib does not leave
+stray blank bands.
 
 ## 8. Reference lines
 
@@ -318,8 +338,8 @@ Clip extremes honestly: set `vmin`/`vmax` to data percentiles (e.g. 5th/95th) an
 
 ```python
 cb = fig.colorbar(sc, cax=cax, orientation='horizontal', extend='both')
-cb.set_label(r'LCOE increase (USD kWh$^{-1}$)', fontsize=6)
-cb.ax.tick_params(labelsize=5)
+cb.set_label(r'LCOE increase (USD kWh$^{-1}$)', fontsize=6.5)
+cb.ax.tick_params(labelsize=6.5)
 ```
 
 ## 14. Marks: separation, size, over-plotting

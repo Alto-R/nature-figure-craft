@@ -11,10 +11,10 @@ populated. Every design decision in this module follows from that.
 
 Usage
 -----
-    from nature_style import panel, apply_style, save_all
+    from nature_style import new_figure, label_panels, save_all
     from nature_quadrant import (threshold, regions, region_background,
                                  divider, bubble_scatter, marginal_axes,
-                                 marginal_dist, counts_table)
+                                 marginal_dist, counts_table, partition_legend)
 
     tx = threshold(df.cost,  "median")        # -> value + a caption string
     ty = threshold(df.price, "median")
@@ -23,16 +23,18 @@ Usage
         ("Viable, low cost",   lambda x, y: y >= x and x <= tx.value),
         ("Viable, high cost",  lambda x, y: y >= x),
         ("Unviable, low cost", lambda x, y: x <= tx.value),
-    ], default="Unviable, high cost", colors=RAMP_ORDERED)
+    ], default="Unviable, high cost", colors=RAMP_ORDERED_4)
 
-    p = panel(placed_mm=90, aspect=0.85)
-    apply_style(p)
-    fig, ax = plt.subplots(figsize=p.figsize)
+    fig, spec = new_figure("double", height_mm=85)
+    gs = fig.add_gridspec(1, 2, width_ratios=[1.6, 1.0])
+    ax = fig.add_subplot(gs[0, 0])
+    ax_leg = fig.add_subplot(gs[0, 1])
     region_background(ax, part, xlim, ylim)
-    divider(ax, x=tx.value, y=ty.value, diagonal=True, spec=p)
-    bubble_scatter(ax, df.cost, df.price, size=df.flow, spec=p)
+    divider(ax, x=tx.value, y=ty.value, diagonal=True)
+    bubble_scatter(ax, df.cost, df.price, size=df.flow)
+    partition_legend(part, ax=ax_leg, dividers=dict(x=0.5, diagonal=True))
     print(counts_table(part, df.cost, df.price))
-    save_all("fig2_a_quadrant", fig)
+    save_all("fig2", fig, spec=spec)
 
 Design rules encoded here
 -------------------------
@@ -42,14 +44,13 @@ Design rules encoded here
   regions all fall out for free, and the background can never disagree with
   the classification used in the statistics -- they are the same code path.
 * Class names are **words about the data condition**, never "Q1" and never a
-  screen position. Axes get inverted at assembly; "top right" does not survive
-  that, "high cost, unviable" does.
+  screen position. Axes get inverted when "low is good"; "top right" does not
+  survive that, "high cost, unviable" does.
 * Every dividing line carries its provenance as a string, because the caption
   has to state where the line came from. `threshold()` returns that string
   next to the number so the two cannot drift apart.
-* Geometry (marker sizes, line widths, label offsets) scales with `spec` the
-  same way `nature_style` and `nature_map` scale theirs, so a panel shrunk at
-  assembly keeps its intended weight.
+* All line weights, marker diameters and label offsets are 1:1 printed units,
+  matching `nature_style.new_figure()` on an 88 mm or 180 mm canvas.
 
 Dependencies: numpy + matplotlib. `gmm_threshold` additionally needs
 scikit-learn; `marginal_dist(kde=True)` additionally needs scipy. Both degrade
@@ -61,6 +62,7 @@ Nothing here depends on a specific project or discipline.
 from __future__ import annotations
 
 import numpy as np
+import matplotlib as mpl
 import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
 from matplotlib.patches import Rectangle
@@ -100,10 +102,6 @@ PALE_NOMINAL = ["#d5e8f1", "#a9d9bb", "#f6dfd6", "#cfcce3"]
 
 DIVIDER = "#444444"     # threshold lines: neutral, dashed
 BREAKEVEN = "#be1420"   # a definitional line (y = x, zero, a standard): red
-
-
-def _scale_of(spec) -> float:
-    return getattr(spec, "draw_scale", 1.0) if spec is not None else 1.0
 
 
 # --------------------------------------------------------------------------
@@ -360,9 +358,9 @@ def quadrants(x_split, y_split, names=None, colors=None) -> Partition:
 
     `names` is given in READING order -- top-left, top-right, bottom-left,
     bottom-right -- and named for the DATA CONDITION each corner represents,
-    not for the corner. Axes get inverted at assembly (a "low is good" axis
-    routinely is); a name like "high x, low y" survives that and "top right"
-    does not.
+    not for the corner. Axes get inverted when a "low is good" variable is
+    flipped; a name like "high x, low y" survives that and "top right" does
+    not.
     """
     xs, ys = float(x_split), float(y_split)
     if names is None:
@@ -414,7 +412,7 @@ def region_background(ax, part: Partition, xlim=None, ylim=None,
     return z
 
 
-def divider(ax, x=None, y=None, diagonal=None, spec=None,
+def divider(ax, x=None, y=None, diagonal=None,
             color=None, diagonal_color=BREAKEVEN, ls: str = "--",
             lw: float = 1.0, zorder: float = 4, label=None):
     """Draw the dividing lines, on top of the background.
@@ -433,29 +431,28 @@ def divider(ax, x=None, y=None, diagonal=None, spec=None,
     disappears under a dense cloud has stopped doing its job. Drop it below the
     marks only when the claim is about individual points sitting near the line.
     """
-    s = _scale_of(spec)
     color = color or DIVIDER
     out = []
     if x is not None:
-        out.append(ax.axvline(float(x), color=color, ls=ls, lw=lw * s,
+        out.append(ax.axvline(float(x), color=color, ls=ls, lw=lw,
                               zorder=zorder, alpha=0.9))
     if y is not None:
-        out.append(ax.axhline(float(y), color=color, ls=ls, lw=lw * s,
+        out.append(ax.axhline(float(y), color=color, ls=ls, lw=lw,
                               zorder=zorder, alpha=0.9))
     if diagonal is not None and diagonal is not False:
         slope, intercept = (1.0, 0.0) if diagonal is True else diagonal
         xl, yl = ax.get_xlim(), ax.get_ylim()
         xs = np.array([min(xl), max(xl)])
         out.append(ax.plot(xs, slope * xs + intercept, color=diagonal_color,
-                           ls=ls, lw=lw * 1.3 * s, zorder=zorder,
+                           ls=ls, lw=lw * 1.3, zorder=zorder,
                            label=label)[0])
         ax.set_xlim(*xl)
         ax.set_ylim(*yl)
     return out
 
 
-def bubble_scatter(ax, x, y, size=None, color="#333333", spec=None,
-                   size_range=(4.0, 14.0), scale: str = "sqrt",
+def bubble_scatter(ax, x, y, size=None, color="#333333",
+                   size_range=(3.5, 11.0), scale: str = "sqrt",
                    edgecolor="white", edgewidth: float = 0.3,
                    alpha: float = 0.95, zorder: float = 3, **kw):
     """Points, optionally area-encoded by a third variable.
@@ -470,11 +467,8 @@ def bubble_scatter(ax, x, y, size=None, color="#333333", spec=None,
     visible. Without that a bubble chart quietly loses its smallest class,
     which is usually the one the paper is about.
 
-    `size_range` is in points of diameter and is multiplied by the panel's
-    draw scale, so bubbles keep their weight when the panel is shrunk at
-    assembly.
+    `size_range` is in 1:1 printed points of diameter.
     """
-    s = _scale_of(spec)
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
     lo, hi = size_range
@@ -500,9 +494,9 @@ def bubble_scatter(ax, x, y, size=None, color="#333333", spec=None,
     if not isinstance(color, str):
         c = np.asarray(color, dtype=object)[order]
 
-    return ax.scatter(x[order], y[order], s=(d[order] * s) ** 2,
+    return ax.scatter(x[order], y[order], s=d[order] ** 2,
                       c=c, alpha=alpha, zorder=zorder,
-                      edgecolors=edgecolor, linewidths=edgewidth * s, **kw)
+                      edgecolors=edgecolor, linewidths=edgewidth, **kw)
 
 
 def marginal_axes(ax, size: str = "20%", pad: float = 0.04):
@@ -529,7 +523,7 @@ def marginal_axes(ax, size: str = "20%", pad: float = 0.04):
 
 
 def marginal_dist(max_ax, values, orient: str = "x", bins=None, kde: bool = True,
-                  color="#4a7db3", fill="#9abece", spec=None, alpha: float = 0.35):
+                  color="#4a7db3", fill="#9abece", alpha: float = 0.35):
     """Histogram + optional KDE on a marginal axes.
 
     orient : 'x' for the top marginal, 'y' for the right one.
@@ -539,7 +533,6 @@ def marginal_dist(max_ax, values, orient: str = "x", bins=None, kde: bool = True
     bars are offset from the ticks below them reads as a second, unrelated
     figure.
     """
-    s = _scale_of(spec)
     v = np.asarray(values, dtype=float)
     v = v[np.isfinite(v)]
     lim = max_ax.get_xlim() if orient == "x" else max_ax.get_ylim()
@@ -555,10 +548,10 @@ def marginal_dist(max_ax, values, orient: str = "x", bins=None, kde: bool = True
 
     if orient == "x":
         max_ax.bar(centres, counts, width=width, color=fill,
-                   edgecolor="white", linewidth=0.3 * s, zorder=1)
+                   edgecolor="white", linewidth=0.3, zorder=1)
     else:
         max_ax.barh(centres, counts, height=width, color=fill,
-                    edgecolor="white", linewidth=0.3 * s, zorder=1)
+                    edgecolor="white", linewidth=0.3, zorder=1)
 
     if kde and v.size > 2:
         try:
@@ -570,11 +563,11 @@ def marginal_dist(max_ax, values, orient: str = "x", bins=None, kde: bool = True
             dens = stats.gaussian_kde(v)(grid)
             dens = dens * counts.max() / dens.max() if dens.max() > 0 else dens
             if orient == "x":
-                max_ax.plot(grid, dens, color=color, lw=0.9 * s, zorder=2)
+                max_ax.plot(grid, dens, color=color, lw=0.9, zorder=2)
                 max_ax.fill_between(grid, dens, color=color, alpha=alpha,
                                     lw=0, zorder=1)
             else:
-                max_ax.plot(dens, grid, color=color, lw=0.9 * s, zorder=2)
+                max_ax.plot(dens, grid, color=color, lw=0.9, zorder=2)
                 max_ax.fill_betweenx(grid, dens, color=color, alpha=alpha,
                                      lw=0, zorder=1)
 
@@ -587,7 +580,7 @@ def marginal_dist(max_ax, values, orient: str = "x", bins=None, kde: bool = True
     return counts, edges
 
 
-def zoom_inset(ax, bounds, xlim, ylim, part: Partition = None, spec=None,
+def zoom_inset(ax, bounds, xlim, ylim, part: Partition = None,
                dividers: dict = None, alpha: float = 0.25,
                mark: bool = True, connectors=(1, 3), frame_color="#333333"):
     """An inset over a sub-rectangle of the panel, carrying the same partition.
@@ -606,34 +599,33 @@ def zoom_inset(ax, bounds, xlim, ylim, part: Partition = None, spec=None,
     thumb, when ~90% of observations fall inside ~20% of the axis range.
     Otherwise it is a second copy of the same picture.
     """
-    s = _scale_of(spec)
     axin = ax.inset_axes(bounds)
     axin.set_xlim(*xlim)
     axin.set_ylim(*ylim)
     if part is not None:
         region_background(axin, part, xlim, ylim, alpha=alpha)
     if dividers:
-        divider(axin, spec=spec, **dividers)
+        divider(axin, **dividers)
     axin.set_xticks([])
     axin.set_yticks([])
     for sp in axin.spines.values():
         sp.set_visible(True)
-        sp.set_linewidth(0.5 * s)
+        sp.set_linewidth(0.5)
         sp.set_edgecolor(frame_color)
 
     if mark and connectors:
         # draws the source rectangle AND the leader lines, in one object
         ax.indicate_inset_zoom(axin, edgecolor=frame_color, alpha=0.8,
-                               lw=0.4 * s)
+                               lw=0.4)
     elif mark:
         ax.add_patch(Rectangle((min(xlim), min(ylim)),
                                abs(xlim[1] - xlim[0]), abs(ylim[1] - ylim[0]),
                                fill=False, edgecolor=frame_color,
-                               lw=0.5 * s, zorder=5))
+                               lw=0.5, zorder=5))
     return axin
 
 
-def label_points(ax, x, y, labels, spec=None, fontsize=None, mask=None,
+def label_points(ax, x, y, labels, fontsize=None, mask=None,
                  offset: float = 8.0, iterations: int = 200,
                  leader_color="#666666", leader_lw: float = 0.3,
                  min_leader: float = 6.0):
@@ -652,7 +644,6 @@ def label_points(ax, x, y, labels, spec=None, fontsize=None, mask=None,
     genuinely dense panel. If labels still collide, label fewer of them --
     that is the better fix anyway.
     """
-    s = _scale_of(spec)
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
     labels = np.asarray(labels, dtype=object)
@@ -660,9 +651,7 @@ def label_points(ax, x, y, labels, spec=None, fontsize=None, mask=None,
     if idx.size == 0:
         return []
 
-    fs = fontsize if fontsize is not None else \
-        (getattr(spec, "tick", 9.0) if spec is not None else 8.0) * s
-    off = offset * s
+    fs = fontsize if fontsize is not None else mpl.rcParams["xtick.labelsize"]
 
     texts = [ax.text(x[i], y[i], str(labels[i]), fontsize=fs, ha="center",
                      va="center", zorder=6,
@@ -677,16 +666,16 @@ def label_points(ax, x, y, labels, spec=None, fontsize=None, mask=None,
     # rather than as one canvas redraw per iteration.
     boxes = np.array([[t.get_window_extent(rend).width,
                        t.get_window_extent(rend).height] for t in texts])
-    half = boxes / 2.0 + 1.0 * s                    # half-extent plus a hair
+    half = boxes / 2.0 + 1.0                        # half-extent plus a hair
 
     anchors = ax.transData.transform(np.column_stack([x[idx], y[idx]]))
-    home = anchors + np.array([0.0, off])
+    home = anchors + np.array([0.0, offset])
     pos = home.copy()
 
     # every point repels, not just the labelled ones -- a label parked on an
     # unlabelled mark hides data just as effectively as one on a labelled mark
     pts = ax.transData.transform(np.column_stack([x, y]))
-    pr = 3.0 * s                                    # assumed mark radius, px
+    pr = 3.0                                        # assumed mark radius, px
 
     ab = ax.get_window_extent(rend)
 
@@ -731,13 +720,13 @@ def label_points(ax, x, y, labels, spec=None, fontsize=None, mask=None,
                                    0.0).sum(axis=1)
             busy |= phit.any(axis=1)
 
-        if not np.any(np.abs(move) > 0.25 * s):
+        if not np.any(np.abs(move) > 0.25):
             break
 
         # The pull back to the source point applies only to labels that are
         # currently clear. Applying it to a colliding label balances the
         # separation force and parks the pair at the overlap they started with.
-        step = np.clip(move, -6.0 * s, 6.0 * s)
+        step = np.clip(move, -6.0, 6.0)
         pull = np.where(busy[:, None], 0.0, 0.06 * (home - pos))
         pos = pos + step + pull
         pos[:, 0] = np.clip(pos[:, 0], ab.x0 + half[:, 0], ab.x1 - half[:, 0])
@@ -746,11 +735,11 @@ def label_points(ax, x, y, labels, spec=None, fontsize=None, mask=None,
     inv = ax.transData.inverted()
     for t, p, a in zip(texts, pos, anchors):
         t.set_position(inv.transform(p))
-        if np.hypot(*(p - a)) > min_leader * s:
+        if np.hypot(*(p - a)) > min_leader:
             x0, y0 = inv.transform(a)
             x1, y1 = t.get_position()
             ax.plot([x0, x1], [y0, y1], color=leader_color,
-                    lw=leader_lw * s, zorder=5, solid_capstyle="round")
+                    lw=leader_lw, zorder=5, solid_capstyle="round")
     return texts
 
 
@@ -780,9 +769,9 @@ def counts_table(part: Partition, x, y, total: bool = True) -> str:
     return "\n".join(lines)
 
 
-def partition_legend(part: Partition, xlim=(0, 1), ylim=(0, 1),
-                     dividers: dict = None, figsize=(2.4, 2.4),
-                     alpha: float = 0.6, fontsize: float = 6.5,
+def partition_legend(part: Partition, xlim=(0, 1), ylim=(0, 1), ax=None,
+                     dividers: dict = None, figsize=(2.2, 2.2),
+                     alpha: float = 0.6, fontsize: float = None,
                      annotate: bool = True, axis_labels=None):
     """The legend as a miniature of the scheme itself, not a list of swatches.
 
@@ -793,11 +782,16 @@ def partition_legend(part: Partition, xlim=(0, 1), ylim=(0, 1),
     blank -- teaches the whole scheme at a glance and, because it calls the
     same `classify`, cannot drift from the analysis when a threshold moves.
 
-    Export it as its own file (`export_legend` in nature_style, or save_all on
-    the returned figure) and place it during assembly, in the whitespace the
-    layout leaves.
+    Pass `ax=` to render directly inside a GridSpec slot or empty corner inset
+    of a composite figure. Omit `ax` only when rendering a standalone preview.
     """
-    fig, ax = plt.subplots(figsize=figsize)
+    if ax is None:
+        fig, ax = plt.subplots(figsize=figsize)
+    else:
+        fig = ax.figure
+    if fontsize is None:
+        fontsize = mpl.rcParams["xtick.labelsize"]
+
     ax.set_xlim(*xlim)
     ax.set_ylim(*ylim)
     region_background(ax, part, xlim, ylim, alpha=alpha)
@@ -817,7 +811,7 @@ def partition_legend(part: Partition, xlim=(0, 1), ylim=(0, 1),
                 continue
             ax.text(xx[m].mean(), yy[m].mean(), name, ha="center", va="center",
                     fontsize=fontsize, color="#1A1A1A", zorder=4,
-                    linespacing=1.25)
+                    linespacing=1.2)
     ax.set_xticks([])
     ax.set_yticks([])
     if axis_labels:
@@ -833,6 +827,8 @@ def partition_legend(part: Partition, xlim=(0, 1), ylim=(0, 1),
 # --------------------------------------------------------------------------
 
 if __name__ == "__main__":
+    from nature_style import audit_figure, label_panels, new_figure
+
     rng = np.random.default_rng(7)
     n = 260
     cost = np.abs(rng.lognormal(-1.0, 0.7, n))
@@ -862,43 +858,62 @@ if __name__ == "__main__":
     xlim = (0, float(np.quantile(cost, 0.99)))
     ylim = (0, float(np.quantile(price, 0.99)))
 
-    fig, ax = plt.subplots(figsize=(4.6, 4.0))
+    # 1:1 double-column composite: panel a (quadrant + marginals),
+    # embedded partition thumbnail legend, and panel b (2x2 + zoom inset).
+    fig, spec = new_figure("double", height_mm=84, constrained=False)
+    gs = fig.add_gridspec(2, 3, width_ratios=[1.25, 0.56, 1.25],
+                          height_ratios=[1.0, 0.85],
+                          left=0.07, right=0.98, bottom=0.12, top=0.90,
+                          wspace=0.28, hspace=0.22)
+    ax = fig.add_subplot(gs[:, 0])
+    ax_leg = fig.add_subplot(gs[0, 1])
+    ax_blank = fig.add_subplot(gs[1, 1])
+    ax_blank.axis("off")
+    ax2 = fig.add_subplot(gs[:, 2])
+
     region_background(ax, part, xlim, ylim)
     divider(ax, x=tx.value, diagonal=True)
     bubble_scatter(ax, cost, price, size=weight, color="#1f3b57")
-    ax.set_xlabel("Cost (USD kWh$^{-1}$)")
-    ax.set_ylabel("Price (USD kWh$^{-1}$)")
+    ax.set_xlabel(r"Cost (USD kWh$^{-1}$)")
+    ax.set_ylabel(r"Price (USD kWh$^{-1}$)")
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
     top, right = marginal_axes(ax)
     marginal_dist(top, cost, "x")
     marginal_dist(right, price, "y")
-    fig.savefig("demo_quadrant.png", dpi=200, bbox_inches="tight")
 
-    figl, _ = partition_legend(part, dividers=dict(x=0.5, diagonal=True))
-    figl.savefig("demo_quadrant_legend.png", dpi=200, bbox_inches="tight")
+    # Schematic legend drawn directly into the composite GridSpec slot,
+    # using a clean schematic 0..1 square so every class has room for its label.
+    part_thumb = build(0.5)
+    partition_legend(part_thumb, xlim=(0, 1), ylim=(0, 1), ax=ax_leg,
+                     dividers=dict(x=0.5, diagonal=True),
+                     axis_labels=("Cost", "Price"))
 
-    # --- second panel: plain 2x2, labels, and a zoom inset ----------------
+    # Panel b: plain 2x2 with direct labels and a zoom inset
     ty = threshold(price, "median")
     q = quadrants(tx.value, ty.value,
                   names=("Low cost, high price", "High cost, high price",
                          "Low cost, low price", "High cost, low price"))
-    fig2, ax2 = plt.subplots(figsize=(4.6, 4.0))
     region_background(ax2, q, xlim, ylim)
     divider(ax2, x=tx.value, y=ty.value)
-    bubble_scatter(ax2, cost, price, color="#1f3b57", size_range=(3, 8))
+    bubble_scatter(ax2, cost, price, color="#1f3b57", size_range=(3, 7))
     biggest = weight > np.quantile(weight, 0.96)
     label_points(ax2, cost, price, [f"s{i}" for i in range(n)], mask=biggest)
     zx = (0.0, 2 * tx.value)
     zy = (0.0, 2 * ty.value)
     axin = zoom_inset(ax2, [0.55, 0.55, 0.42, 0.42], zx, zy, part=q,
                       dividers=dict(x=tx.value, y=ty.value))
-    bubble_scatter(axin, cost, price, color="#1f3b57", size_range=(3, 8))
+    bubble_scatter(axin, cost, price, color="#1f3b57", size_range=(3, 7))
     axin.set_xlim(*zx)
     axin.set_ylim(*zy)
-    ax2.set_xlabel("Cost (USD kWh$^{-1}$)")
-    ax2.set_ylabel("Price (USD kWh$^{-1}$)")
-    fig2.savefig("demo_quadrant_2x2.png", dpi=200, bbox_inches="tight")
+    ax2.set_xlabel(r"Cost (USD kWh$^{-1}$)")
+    ax2.set_ylabel(r"Price (USD kWh$^{-1}$)")
+    for side in ("top", "right"):
+        ax2.spines[side].set_visible(False)
+
+    label_panels(fig, [ax, ax2])
+    audit_figure(fig, spec)
+    fig.savefig("demo_quadrant.png", dpi=300)
 
     try:
         bimodal = np.concatenate([rng.normal(0, 1, 400), rng.normal(5, 1, 400)])
@@ -908,5 +923,4 @@ if __name__ == "__main__":
     except ImportError as e:
         print("\nGMM skipped:", e)
 
-    print("\nwrote demo_quadrant.png, demo_quadrant_legend.png, "
-          "demo_quadrant_2x2.png")
+    print("\nwrote demo_quadrant.png")
